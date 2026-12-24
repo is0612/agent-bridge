@@ -1,0 +1,861 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-bridge · 工作台原型 v0.1</title>
+<style>
+  :root {
+    --bg: #eef0f4;
+    --panel: #ffffff;
+    --line: #e4e7ec;
+    --line-soft: #eef0f3;
+    --text: #101828;
+    --text-2: #344054;
+    --muted: #667085;
+    --faint: #98a2b3;
+    --accent: #4f46e5;
+    --accent-soft: #eef2ff;
+    --blue: #2563eb; --blue-soft: #eff6ff;
+    --teal: #0f766e; --teal-soft: #ecfdf5;
+    --amber: #b54708; --amber-soft: #fffaeb; --amber-line: #fedf89;
+    --violet: #6d28d9; --violet-soft: #f5f3ff;
+    --rose: #be123c; --rose-soft: #fff1f2;
+    --green: #15803d; --green-soft: #f0fdf4;
+    --slate-soft: #f2f4f7;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 1px 3px rgba(16, 24, 40, .06);
+    --font: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, textarea, select { font-family: inherit; font-size: inherit; color: inherit; }
+  .app { min-width: 1140px; height: 100vh; display: flex; flex-direction: column; }
+
+  /* ---------- top bar ---------- */
+  .topbar {
+    height: 56px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    flex: 0 0 auto;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: linear-gradient(135deg, #4f46e5, #2563eb);
+    color: #fff; font-weight: 700; font-size: 12px;
+    display: flex; align-items: center; justify-content: center;
+    letter-spacing: .2px;
+  }
+  .brand-name { font-weight: 700; font-size: 14px; letter-spacing: .1px; }
+  .brand-sub { font-size: 11px; color: var(--muted); margin-top: -2px; }
+  .top-status { display: flex; align-items: center; gap: 8px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 26px; padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--text-2);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .pill.supervisor { border-color: #c7d2fe; background: var(--accent-soft); color: #3730a3; font-weight: 600; }
+  .pill.muted { color: var(--faint); background: #fafafa; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #98a2b3; display: inline-block; }
+  .dot.ok { background: #12b76a; }
+  .dot.unknown { background: #f79009; }
+  .decision-badge {
+    height: 28px; padding: 0 12px; margin-left: 6px;
+    border: 1px solid var(--amber-line); background: #fffbeb; color: var(--amber);
+    border-radius: 999px; font-weight: 600; font-size: 12px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .decision-badge:hover { background: #fef3c7; }
+  .decision-badge .num {
+    min-width: 18px; height: 18px; border-radius: 999px;
+    background: #f59e0b; color: #fff; font-size: 11px;
+    display: inline-flex; align-items: center; justify-content: center; padding: 0 5px;
+  }
+
+  /* ---------- layout ---------- */
+  .body { flex: 1 1 auto; min-height: 0; display: flex; }
+  .sidebar {
+    flex: 0 0 208px;
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+    padding: 14px 10px 10px;
+    display: flex; flex-direction: column; gap: 4px;
+    overflow-y: auto;
+  }
+  .side-label { font-size: 11px; color: var(--faint); font-weight: 600; letter-spacing: .4px; padding: 12px 10px 6px; }
+  .nav-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 10px; border-radius: 8px; color: var(--text-2); cursor: pointer;
+    border: 0; background: transparent; width: 100%; text-align: left; font-size: 12.5px;
+  }
+  .nav-item:hover { background: var(--slate-soft); }
+  .nav-item.active { background: var(--accent-soft); color: #3730a3; font-weight: 600; }
+  .nav-item .cnt { font-size: 11px; color: var(--muted); background: var(--slate-soft); border-radius: 999px; padding: 1px 7px; min-width: 22px; text-align: center; }
+  .nav-item.active .cnt { background: #e0e7ff; color: #3730a3; }
+  .agent-item { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; border-radius: 8px; }
+  .agent-item:hover { background: var(--slate-soft); }
+  .agent-ava {
+    width: 22px; height: 22px; border-radius: 6px; flex: 0 0 auto;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10.5px; font-weight: 700; color: #fff; margin-top: 1px;
+  }
+  .agent-ava.ds { background: var(--blue); }
+  .agent-ava.cx { background: var(--teal); }
+  .agent-ava.wb { background: #98a2b3; }
+  .agent-name { font-size: 12.5px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+  .agent-meta { font-size: 11px; color: var(--muted); }
+  .side-foot {
+    margin-top: auto; padding: 10px; border-top: 1px dashed var(--line);
+    font-size: 11px; color: var(--faint); line-height: 1.6;
+  }
+
+  /* ---------- main column ---------- */
+  .main { flex: 1 1 auto; min-width: 0; padding: 14px 16px 18px; overflow-y: auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .composer { padding: 12px 14px 12px; margin-bottom: 14px; }
+  .composer-label { font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+  .composer-label .tag { font-weight: 500; font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 1px 7px; border-radius: 999px; }
+  .composer textarea {
+    width: 100%; resize: none; border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 11px; outline: none; background: #fcfcfd; line-height: 1.6; color: var(--text);
+  }
+  .composer textarea:focus { border-color: #a5b4fc; background: #fff; box-shadow: 0 0 0 3px rgba(79, 70, 229, .08); }
+  .composer-row { display: flex; align-items: center; gap: 10px; margin-top: 9px; }
+  .route { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .route select {
+    height: 28px; border: 1px solid var(--line); border-radius: 7px; background: #fff;
+    padding: 0 6px; font-size: 12px; color: var(--text-2);
+  }
+  .composer-hint { font-size: 11.5px; color: var(--faint); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn {
+    height: 30px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: #fff; cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--text-2);
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .btn:hover { background: #fafafa; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-primary:hover { background: #4338ca; }
+  .btn-pass { background: #15803d; border-color: #15803d; color: #fff; }
+  .btn-pass:hover { background: #166534; }
+  .btn-reject { background: #fff; border-color: #fda4af; color: var(--rose); }
+  .btn-reject:hover { background: var(--rose-soft); }
+
+  .list-head { display: flex; align-items: center; gap: 10px; padding: 2px 2px 8px; }
+  .list-title { font-weight: 700; font-size: 13.5px; }
+  .list-meta { font-size: 11.5px; color: var(--muted); }
+  .list-head .spacer { flex: 1; }
+  .filter-chip {
+    height: 24px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--line);
+    background: transparent; color: var(--muted); font-size: 11.5px; cursor: pointer;
+  }
+  .filter-chip.active { background: var(--text); border-color: var(--text); color: #fff; font-weight: 600; }
+
+  .task-list { display: flex; flex-direction: column; gap: 8px; }
+  .task-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px; cursor: pointer;
+    transition: border-color .12s, box-shadow .12s;
+  }
+  .task-row:hover { border-color: #c7d2fe; }
+  .task-row.selected { border-color: #a5b4fc; box-shadow: 0 0 0 3px rgba(79, 70, 229, .08); }
+  .task-id { font-family: "Consolas", "SFMono-Regular", monospace; font-size: 11px; color: var(--faint); width: 42px; flex: 0 0 auto; }
+  .task-main { flex: 1 1 auto; min-width: 0; }
+  .task-title { font-weight: 600; color: var(--text); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .task-sub { font-size: 11.5px; color: var(--muted); margin-top: 1px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .agent-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-2); }
+  .agent-tag i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
+  .sep { color: #d0d5dd; }
+  .task-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; }
+  .st {
+    display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+    border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .st::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
+  .st.queued { background: var(--slate-soft); color: #475467; }
+  .st.running { background: var(--blue-soft); color: var(--blue); }
+  .st.reviewing { background: var(--violet-soft); color: var(--violet); }
+  .st.decision { background: var(--amber-soft); color: var(--amber); }
+  .st.rework { background: var(--rose-soft); color: var(--rose); }
+  .st.done { background: var(--green-soft); color: var(--green); }
+  .task-time { font-size: 11px; color: var(--faint); }
+  .empty { padding: 26px; text-align: center; color: var(--faint); font-size: 12.5px; }
+
+  /* ---------- detail panel ---------- */
+  .detail {
+    flex: 0 0 412px;
+    background: var(--panel);
+    border-left: 1px solid var(--line);
+    overflow-y: auto;
+    display: flex; flex-direction: column;
+  }
+  .detail-head { padding: 14px 16px 12px; border-bottom: 1px solid var(--line-soft); position: sticky; top: 0; background: #fff; z-index: 2; }
+  .detail-top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .detail-id { font-family: "Consolas", monospace; font-size: 11.5px; color: var(--muted); }
+  .detail h2 { margin: 0; font-size: 15px; line-height: 1.45; font-weight: 700; }
+  .detail-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+  .detail-meta b { color: var(--text-2); font-weight: 600; }
+  .detail-body { padding: 4px 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+  .sec { padding-top: 12px; }
+  .sec-title { font-size: 11.5px; font-weight: 700; color: var(--muted); letter-spacing: .3px; margin-bottom: 7px; display: flex; align-items: center; gap: 6px; }
+  .sec-title .line { flex: 1; height: 1px; background: var(--line-soft); }
+  .brief-list { margin: 0; padding-left: 16px; color: var(--text-2); display: flex; flex-direction: column; gap: 4px; }
+  .brief-list li::marker { color: var(--accent); }
+  .banner {
+    border-radius: 8px; padding: 9px 11px; font-size: 12px; line-height: 1.6;
+    border: 1px solid var(--line); background: var(--slate-soft); color: var(--text-2);
+  }
+  .banner b { font-weight: 700; }
+  .banner.amber { background: var(--amber-soft); border-color: var(--amber-line); }
+  .banner.amber b { color: var(--amber); }
+  .banner.green { background: var(--green-soft); border-color: #bbf7d0; }
+  .banner.green b { color: var(--green); }
+  .banner.rose { background: var(--rose-soft); border-color: #fecdd3; }
+  .banner.rose b { color: var(--rose); }
+  .banner.blue { background: var(--blue-soft); border-color: #bfdbfe; }
+  .banner.blue b { color: var(--blue); }
+  .banner.violet { background: var(--violet-soft); border-color: #ddd6fe; }
+  .banner.violet b { color: var(--violet); }
+  .review-quote { margin-top: 6px; color: var(--text-2); font-size: 12px; }
+  .review-by { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+  .evi { display: flex; flex-direction: column; gap: 6px; }
+  .evi-row { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border: 1px solid var(--line-soft); border-radius: 8px; background: #fcfcfd; }
+  .evi-ico { width: 22px; height: 22px; border-radius: 6px; background: var(--slate-soft); color: var(--muted); font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+  .evi-name { font-size: 12px; font-weight: 600; color: var(--text-2); }
+  .evi-meta { font-size: 11px; color: var(--faint); font-family: "Consolas", monospace; }
+  .evi a { margin-left: auto; font-size: 11.5px; color: var(--accent); text-decoration: none; cursor: pointer; }
+
+  .flow { position: relative; padding-left: 2px; display: flex; flex-direction: column; gap: 0; }
+  .flow-item { position: relative; display: flex; gap: 10px; padding: 0 0 12px 0; }
+  .flow-item:last-child { padding-bottom: 0; }
+  .flow-rail { flex: 0 0 16px; display: flex; flex-direction: column; align-items: center; }
+  .flow-dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; margin-top: 5px; flex: 0 0 auto; }
+  .flow-item:not(:last-child) .flow-rail::after { content: ""; flex: 1; width: 1px; background: var(--line); margin: 4px 0 0; }
+  .flow-item.hi .flow-dot { background: var(--accent); box-shadow: 0 0 0 3px rgba(79, 70, 131, .12); }
+  .flow-main { flex: 1; min-width: 0; }
+  .flow-top { display: flex; align-items: center; gap: 7px; font-size: 11.5px; }
+  .flow-who { font-weight: 700; color: var(--text-2); }
+  .flow-time { color: var(--faint); font-family: "Consolas", monospace; font-size: 11px; }
+  .flow-text { font-size: 12px; color: var(--text-2); margin-top: 1px; }
+
+  .progress { height: 7px; background: var(--slate-soft); border-radius: 999px; overflow: hidden; margin-top: 7px; }
+  .progress > i { display: block; height: 100%; border-radius: 999px; background: var(--blue); width: 64%; }
+
+  .decide-box { padding-top: 12px; }
+  .decide-box textarea {
+    width: 100%; resize: vertical; min-height: 56px; border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; outline: none; background: #fcfcfd;
+  }
+  .decide-box textarea:focus { border-color: #a5b4fc; background: #fff; }
+  .decide-actions { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+  .decide-hint { font-size: 11px; color: var(--faint); margin-left: auto; text-align: right; }
+  .decided { font-size: 12px; margin-top: 10px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 16px);
+    background: #101828; color: #fff; font-size: 12.5px; padding: 9px 16px; border-radius: 999px;
+    opacity: 0; pointer-events: none; transition: all .22s ease; box-shadow: 0 8px 24px rgba(16,24,40,.22); max-width: 80vw;
+    z-index: 99;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-thumb { background: #d0d5dd; border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background: #98a2b3; border: 2px solid transparent; background-clip: content-box; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">ab</div>
+      <div>
+        <div class="brand-name">agent-bridge</div>
+        <div class="brand-sub">跨软件 AI 协作工作台</div>
+      </div>
+    </div>
+    <div class="top-status">
+      <span class="pill supervisor" title="ChatGPT 桌面经本地 MCP 连接工作台"><i class="dot ok"></i>AI 主管 · ChatGPT 桌面</span>
+      <span class="pill"><i class="dot ok"></i>DeepSeek Harness</span>
+      <span class="pill"><i class="dot ok"></i>Codex CLI</span>
+      <span class="pill muted" title="WorkBuddy 只读状态；未配置令牌"><i class="dot unknown"></i>WorkBuddy 未知</span>
+      <button class="decision-badge" id="decisionBadge" title="只看等我拍板的任务">待我拍板 <span class="num" id="decisionCount">0</span></button>
+    </div>
+  </header>
+
+  <div class="body">
+    <aside class="sidebar">
+      <div class="side-label">任务台</div>
+      <nav id="nav"></nav>
+      <div class="side-label">执行方（本机 AI）</div>
+      <div class="agent-item">
+        <div class="agent-ava ds">DS</div>
+        <div>
+          <div class="agent-name">DeepSeek Harness <i class="dot ok"></i></div>
+          <div class="agent-meta">完全权限 · 可用</div>
+        </div>
+      </div>
+      <div class="agent-item">
+        <div class="agent-ava cx">CX</div>
+        <div>
+          <div class="agent-name">Codex CLI <i class="dot ok"></i></div>
+          <div class="agent-meta">完全权限 · 可用</div>
+        </div>
+      </div>
+      <div class="agent-item">
+        <div class="agent-ava wb">WB</div>
+        <div>
+          <div class="agent-name">WorkBuddy <i class="dot unknown"></i></div>
+          <div class="agent-meta">只读状态 · 缺令牌</div>
+        </div>
+      </div>
+      <div class="side-foot">
+        原型 v0.1 · 演示数据<br>
+        AI 主管经本地 MCP 读写任务；执行证据落本机。
+      </div>
+    </aside>
+
+    <main class="main">
+      <section class="card composer">
+        <div class="composer-label">告诉 AI 主管你要做什么 <span class="tag">聊天框即入口</span></div>
+        <textarea id="composerInput" rows="2" placeholder="例如：把本周三份会议记录整理成周报，输出到文档目录"></textarea>
+        <div class="composer-row">
+          <label class="route">分配给
+            <select id="routeSelect">
+              <option value="auto">自动（主管决定）</option>
+              <option value="deepseek-acp">指定 DeepSeek Harness</option>
+              <option value="codex-cli">指定 Codex CLI</option>
+            </select>
+          </label>
+          <div class="composer-hint">主管拆成任务书并直接派单 · 涉及删除、推送等高风险动作会先请你审批</div>
+          <button class="btn btn-primary" id="sendBtn">发给主管</button>
+        </div>
+      </section>
+
+      <div class="list-head">
+        <div class="list-title">任务台</div>
+        <div class="list-meta" id="listMeta"></div>
+        <div class="spacer"></div>
+        <button class="filter-chip" data-filter="all">全部</button>
+        <button class="filter-chip" data-filter="decision">待拍板</button>
+        <button class="filter-chip" data-filter="active">进行中</button>
+        <button class="filter-chip" data-filter="done">已完成</button>
+      </div>
+      <div class="task-list" id="taskList"></div>
+    </main>
+
+    <aside class="detail" id="detail"></aside>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var AGENTS = {
+    'deepseek-acp': { name: 'DeepSeek Harness', short: 'DeepSeek', color: '#2563eb' },
+    'codex-cli': { name: 'Codex CLI', short: 'Codex', color: '#0f766e' }
+  };
+
+  var STATUS = {
+    queued: '排队中',
+    running: '执行中',
+    reviewing: '主管初审',
+    decision: '待我拍板',
+    rework: '返工中',
+    done: '已完成'
+  };
+
+  var NAV = [
+    { key: 'all', label: '全部任务' },
+    { key: 'decision', label: '待我拍板' },
+    { key: 'running', label: '执行中' },
+    { key: 'reviewing', label: '主管初审' },
+    { key: 'rework', label: '返工中' },
+    { key: 'done', label: '已完成' }
+  ];
+
+  function evi(name, meta, sha, ico) {
+    return { name: name, meta: meta, sha: sha, ico: ico || 'FILE' };
+  }
+
+  var tasks = [
+    {
+      id: 'T-002',
+      title: '把本周会议记录整理成周报',
+      agent: 'deepseek-acp',
+      status: 'decision',
+      when: '今天 22:06',
+      duration: '01:32',
+      brief: [
+        '读取 12/22–12/23 的 3 份会议记录',
+        '按「完成事项 / 风险 / 下周计划」整理成周报',
+        '输出到 文档/周报/2026-W52.md，不修改原始记录'
+      ],
+      review: {
+        state: '初审通过 · 建议采纳',
+        text: '已核对 3 份会议记录，周报覆盖全部议题与负责人。下周计划中「灰度发布」缺少负责人——可以点通过，也可以点不通过让 DeepSeek 补齐后再交你拍板。'
+      },
+      evidence: [
+        evi('任务书 · input.json', '2.1 KB', 'ab12c4…7f90', 'IN'),
+        evi('执行输出 · raw-result.json', '16.8 KB · 8 条事件', '3d5e9a…c021', 'LOG'),
+        evi('结果 · 2026-W52.md', '4.6 KB', '77f0be…19aa', 'DOC')
+      ],
+      flow: [
+        { time: '22:06', who: '你', text: '在聊天框说：把本周三份会议记录整理成周报', hi: false },
+        { time: '22:06', who: 'AI 主管', text: '生成任务书，决定派给 DeepSeek Harness', hi: false },
+        { time: '22:06', who: '工作台', text: '记录任务：QUEUED → DISPATCHED → ACCEPTED → RUNNING', hi: false },
+        { time: '22:09', who: 'DeepSeek Harness', text: '执行完成，结果与证据回流工作台', hi: false },
+        { time: '22:10', who: 'AI 主管', text: '初审执行结果，给出意见并提交你拍板', hi: true }
+      ]
+    },
+    {
+      id: 'T-004',
+      title: '整理下载目录里的 12 月发票文件',
+      agent: 'deepseek-acp',
+      status: 'running',
+      when: '今天 22:10',
+      duration: '02:14',
+      running: { label: '执行中 · 已处理 9 / 14 个文件', percent: 64 },
+      brief: [
+        '扫描 下载/ 下 12 月的 PDF、OFD、图片文件',
+        '按「开票方 / 月份」归入 文档/发票/2026-12/',
+        '生成清单 发票清单.csv；重复文件只标记不删除'
+      ],
+      evidence: [
+        evi('任务书 · input.json', '1.8 KB', 'c9a1f0…11b2', 'IN'),
+        evi('执行日志 · live.log', '3.2 KB · 进行中', '5e0b7c…44d1', 'LOG')
+      ],
+      flow: [
+        { time: '22:10', who: '你', text: '在聊天框说：把下载里 12 月的发票整理一下', hi: false },
+        { time: '22:10', who: 'AI 主管', text: '生成任务书，派给 DeepSeek Harness', hi: false },
+        { time: '22:10', who: '工作台', text: 'QUEUED → DISPATCHED → ACCEPTED → RUNNING', hi: false },
+        { time: '22:12', who: 'DeepSeek Harness', text: '执行中：已处理 9 / 14 个文件…', hi: true }
+      ]
+    },
+    {
+      id: 'T-003',
+      title: '给 README 补安装说明并验证命令',
+      agent: 'codex-cli',
+      status: 'reviewing',
+      when: '今天 22:01',
+      duration: '00:41',
+      reviewing: true,
+      brief: [
+        '在 README 增加「安装 / 运行 / 常见问题」三节',
+        '逐条执行 README 里给出的命令，确认可复制即可用',
+        '只改 README.md 与 docs/，不动其他代码'
+      ],
+      evidence: [
+        evi('任务书 · input.json', '2.0 KB', '41d2aa…9c3e', 'IN'),
+        evi('执行输出 · raw-result.json', '12.4 KB · 6 条事件', 'b7c213…0e5f', 'LOG'),
+        evi('改动 · diff.patch', '+48 / −6 行', '90f13a…a7d2', 'DIFF')
+      ],
+      flow: [
+        { time: '22:01', who: '你', text: '在聊天框说：README 没有安装说明，补一下并自己验一遍', hi: false },
+        { time: '22:01', who: 'AI 主管', text: '生成任务书，派给 Codex CLI', hi: false },
+        { time: '22:02', who: 'Codex CLI', text: '执行完成，返回改动 diff 与命令验证输出', hi: false },
+        { time: '22:02', who: 'AI 主管', text: '正在初审执行结果…', hi: true }
+      ]
+    },
+    {
+      id: 'T-005',
+      title: '批量重命名课程视频并归档',
+      agent: 'codex-cli',
+      status: 'rework',
+      when: '今天 21:40',
+      duration: '01:07',
+      round: 2,
+      rework: {
+        state: '初审未通过 · 已打回（第 2 次）',
+        text: '有 3 个文件重命名不符合「日期_课程_序号」规则（如 网课02.mp4）；另外 2 个文件漏移入 视频/课程/ 目录。已附你的意见打回 Codex 返工。'
+      },
+      brief: [
+        '把 视频/ 下的 23 个课程录像重命名为「日期_课程_序号」',
+        '归档到 视频/课程/2026-12/，生成 归档对照.csv'
+      ],
+      evidence: [
+        evi('任务书 · input.json', '1.5 KB', 'f0aa19…2c44', 'IN'),
+        evi('第 1 轮输出 · raw-result.json', '9.1 KB · 6 条事件', '2b8e4d…7a10', 'LOG'),
+        evi('归档对照 · 对照.csv', '1.2 KB', 'd3377f…5b8c', 'DOC')
+      ],
+      flow: [
+        { time: '21:40', who: '你', text: '在聊天框说：把课程视频按日期重命名归档', hi: false },
+        { time: '21:40', who: 'AI 主管', text: '生成任务书，派给 Codex CLI', hi: false },
+        { time: '21:41', who: 'Codex CLI', text: '第 1 轮执行完成，回流结果', hi: false },
+        { time: '21:42', who: 'AI 主管', text: '初审未通过（命名规则不符）→ 打回返工', hi: false },
+        { time: '21:42', who: '工作台', text: '任务 DELIVERED → REVIEWING → REWORK → QUEUED，等待第 2 轮', hi: true }
+      ]
+    },
+    {
+      id: 'T-001',
+      title: '给项目补一份变更日志',
+      agent: 'codex-cli',
+      status: 'done',
+      when: '今天 14:20',
+      duration: '00:58',
+      doneNote: '你已通过 · 证据已归档（输入 / 输出 / 结果 3 项）',
+      brief: [
+        '按 Conventional Commits 汇总最近 20 次改动，生成 CHANGELOG.md',
+        '核对每条记录对应的提交哈希',
+        '只新增 CHANGELOG.md，不修改其他文件'
+      ],
+      evidence: [
+        evi('任务书 · input.json', '1.4 KB', '0c41b2…6d19', 'IN'),
+        evi('执行输出 · raw-result.json', '10.2 KB · 5 条事件', 'a7f3c8…2e90', 'LOG'),
+        evi('结果 · CHANGELOG.md', '3.8 KB', 'e19b76…8c03', 'DOC')
+      ],
+      flow: [
+        { time: '14:20', who: '你', text: '在聊天框说：补一份最近改动的变更日志', hi: false },
+        { time: '14:20', who: 'AI 主管', text: '生成任务书，派给 Codex CLI', hi: false },
+        { time: '14:21', who: 'Codex CLI', text: '执行完成，回流结果与证据', hi: false },
+        { time: '14:21', who: 'AI 主管', text: '初审通过，提交你拍板', hi: false },
+        { time: '14:21', who: '你', text: '拍板：通过 → 任务完成并归档', hi: true }
+      ]
+    },
+    {
+      id: 'T-006',
+      title: '汇总本周待办并生成清单',
+      agent: 'deepseek-acp',
+      status: 'done',
+      when: '今天 15:05',
+      duration: '00:35',
+      doneNote: '你已通过 · 证据已归档（输入 / 输出 / 结果 3 项）',
+      brief: [
+        '从 待办/ 下的 3 份笔记抽取未完成事项',
+        '按截止日期排序，输出 待办/本周清单.md',
+        '标注每条的来源文件'
+      ],
+      evidence: [
+        evi('任务书 · input.json', '1.6 KB', '72c0e1…9f34', 'IN'),
+        evi('执行输出 · raw-result.json', '8.9 KB · 5 条事件', 'd8b44f…3a67', 'LOG'),
+        evi('结果 · 本周清单.md', '2.9 KB', '6f10ac…b7e5', 'DOC')
+      ],
+      flow: [
+        { time: '15:05', who: '你', text: '在聊天框说：帮我汇总一下本周还有哪些待办', hi: false },
+        { time: '15:05', who: 'AI 主管', text: '生成任务书，派给 DeepSeek Harness', hi: false },
+        { time: '15:06', who: 'DeepSeek Harness', text: '执行完成，回流结果', hi: false },
+        { time: '15:06', who: 'AI 主管', text: '初审通过，提交你拍板', hi: false },
+        { time: '15:06', who: '你', text: '拍板：通过 → 任务完成并归档', hi: true }
+      ]
+    }
+  ];
+
+  var state = { filter: 'all', selectedId: 'T-002', nextNew: 7 };
+  var toastTimer = null;
+
+  function $(id) { return document.getElementById(id); }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function showToast(text) {
+    var el = $('toast');
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
+  }
+
+  function findTask(id) {
+    for (var i = 0; i < tasks.length; i++) { if (tasks[i].id === id) return tasks[i]; }
+    return null;
+  }
+
+  function matchFilter(task, filter) {
+    if (filter === 'all') return true;
+    if (filter === 'active') return ['queued', 'running', 'reviewing', 'decision', 'rework'].indexOf(task.status) !== -1;
+    return task.status === filter;
+  }
+
+  function counts() {
+    var map = { all: tasks.length, decision: 0, running: 0, reviewing: 0, rework: 0, done: 0, queued: 0 };
+    tasks.forEach(function (t) { map[t.status] = (map[t.status] || 0) + 1; });
+    var active = map.queued + map.running + map.reviewing + map.decision + map.rework;
+    return { all: tasks.length, decision: map.decision, running: map.running, reviewing: map.reviewing, rework: map.rework, done: map.done, active: active };
+  }
+
+  function statusChip(task) {
+    return '<span class="st ' + task.status + '">' + STATUS[task.status] + '</span>';
+  }
+
+  function renderNav() {
+    var c = counts();
+    var nav = $('nav');
+    nav.innerHTML = NAV.map(function (item) {
+      var count = c[item.key] || 0;
+      var active = state.filter === item.key ? ' active' : '';
+      return '<button class="nav-item' + active + '" data-filter="' + item.key + '">' +
+        '<span>' + item.label + '</span><span class="cnt">' + count + '</span></button>';
+    }).join('');
+    nav.querySelectorAll('.nav-item').forEach(function (btn) {
+      btn.addEventListener('click', function () { setFilter(btn.getAttribute('data-filter')); });
+    });
+    $('decisionCount').textContent = String(c.decision);
+  }
+
+  function renderFilterChips() {
+    document.querySelectorAll('.filter-chip').forEach(function (chip) {
+      chip.classList.toggle('active', chip.getAttribute('data-filter') === state.filter);
+    });
+  }
+
+  function renderList() {
+    var c = counts();
+    $('listMeta').textContent = '共 ' + c.all + ' 条 · 进行中 ' + c.active + ' · 待你拍板 ' + c.decision;
+    var list = $('taskList');
+    var shown = tasks.filter(function (t) { return matchFilter(t, state.filter); });
+    if (!shown.length) {
+      list.innerHTML = '<div class="card empty">这个分类下暂时没有任务</div>';
+      return;
+    }
+    list.innerHTML = shown.map(function (t) {
+      var a = AGENTS[t.agent];
+      var sub = '<span class="agent-tag"><i style="background:' + a.color + '"></i>' + escapeHtml(a.name) + '</span>' +
+        '<span class="sep">·</span><span>' + escapeHtml(t.when) + '</span>' +
+        '<span class="sep">·</span><span>用时 ' + escapeHtml(t.duration) + '</span>';
+      if (t.status === 'running' && t.running) sub += '<span class="sep">·</span><span>' + escapeHtml(t.running.label) + '</span>';
+      if (t.status === 'rework' && t.round) sub += '<span class="sep">·</span><span>第 ' + t.round + ' 轮</span>';
+      if (t.status === 'decision') sub += '<span class="sep">·</span><span>等你拍板</span>';
+      var selected = t.id === state.selectedId ? ' selected' : '';
+      return '<div class="card task-row' + selected + '" data-id="' + t.id + '">' +
+        '<div class="task-id">' + t.id + '</div>' +
+        '<div class="task-main"><div class="task-title">' + escapeHtml(t.title) + '</div>' +
+        '<div class="task-sub">' + sub + '</div></div>' +
+        '<div class="task-side">' + statusChip(t) + '</div></div>';
+    }).join('');
+    list.querySelectorAll('.task-row').forEach(function (row) {
+      row.addEventListener('click', function () { selectTask(row.getAttribute('data-id')); });
+    });
+  }
+
+  function sectionsHtml(task) {
+    var a = AGENTS[task.agent];
+    var html = '';
+
+    // 任务书
+    html += '<div class="sec"><div class="sec-title">任务书 <span class="line"></span><span style="font-weight:500;color:var(--faint)">AI 主管生成</span></div>' +
+      '<ol class="brief-list">' + task.brief.map(function (b) { return '<li>' + escapeHtml(b) + '</li>'; }).join('') + '</ol></div>';
+
+    // 主管初审
+    if (task.review) {
+      html += '<div class="sec"><div class="sec-title">主管初审意见 <span class="line"></span></div>' +
+        '<div class="banner amber"><b>' + escapeHtml(task.review.state) + '</b>' +
+        '<div class="review-quote">' + escapeHtml(task.review.text) + '</div>' +
+        '<div class="review-by">—— AI 主管（ChatGPT 桌面 · MCP）</div></div></div>';
+    }
+    if (task.rework) {
+      html += '<div class="sec"><div class="sec-title">返工原因 <span class="line"></span></div>' +
+        '<div class="banner rose"><b>' + escapeHtml(task.rework.state) + '</b>' +
+        '<div class="review-quote">' + escapeHtml(task.rework.text) + '</div>' +
+        '<div class="review-by">—— AI 主管 · 已打回执行方</div></div></div>';
+    }
+    if (task.reviewing) {
+      html += '<div class="sec"><div class="sec-title">当前阶段 <span class="line"></span></div>' +
+        '<div class="banner violet"><b>主管正在初审</b>：核对任务书要求与执行结果，完成后会提交你拍板，或直接打回返工。</div></div>';
+    }
+    if (task.running) {
+      html += '<div class="sec"><div class="sec-title">当前阶段 <span class="line"></span></div>' +
+        '<div class="banner blue"><b>' + escapeHtml(task.running.label) + '</b>' +
+        '<div class="progress"><i style="width:' + task.running.percent + '%"></i></div></div></div>';
+    }
+    if (task.status === 'done' && task.doneNote) {
+      html += '<div class="sec"><div class="sec-title">拍板结果 <span class="line"></span></div>' +
+        '<div class="banner green"><b>已完成</b>：' + escapeHtml(task.doneNote) + '</div></div>';
+    }
+    if (task.status === 'queued') {
+      html += '<div class="sec"><div class="sec-title">当前阶段 <span class="line"></span></div>' +
+        '<div class="banner"><b>排队中</b>：AI 主管正在拆任务书并选择执行方，确认后自动派单。</div></div>';
+    }
+
+    // 拍板区（放在最显眼的位置，先拍板再看证据细节）
+    if (task.status === 'decision') {
+      html += '<div class="sec decide-box" id="decideBox">' +
+        '<div class="sec-title">你的拍板 <span class="line"></span></div>' +
+        '<textarea id="decideComment" placeholder="不通过时的意见（可选）：例如「下周计划补上灰度发布负责人」"></textarea>' +
+        '<div class="decide-actions">' +
+        '<button class="btn btn-pass" id="passBtn">通过</button>' +
+        '<button class="btn btn-reject" id="rejectBtn">不通过并返工</button>' +
+        '</div>' +
+        '<div class="decide-hint" style="text-align:left;margin:6px 0 0">拍板意见与结果记入事件流，证据自动归档。</div>' +
+        '</div>';
+    } else if (task.status === 'done' && task.decided) {
+      html += '<div class="sec"><div class="banner green"><b>你已拍板：通过</b> · 任务完成并归档</div></div>';
+    } else if (task.status === 'rework' && task.userRejected) {
+      html += '<div class="sec"><div class="banner rose"><b>你已拍板：不通过</b> · 已附意见打回返工</div></div>';
+    }
+
+    // 证据
+    html += '<div class="sec"><div class="sec-title">证据 <span class="line"></span><span style="font-weight:500;color:var(--faint)">' + task.evidence.length + ' 项</span></div><div class="evi">' +
+      task.evidence.map(function (e) {
+        return '<div class="evi-row"><div class="evi-ico">' + escapeHtml(e.ico) + '</div>' +
+          '<div><div class="evi-name">' + escapeHtml(e.name) + '</div>' +
+          '<div class="evi-meta">' + escapeHtml(e.meta) + ' · sha256 ' + escapeHtml(e.sha) + '</div></div>' +
+          '<a title="原型演示，不打开文件">查看</a></div>';
+      }).join('') + '</div></div>';
+
+    // 事件流
+    html += '<div class="sec"><div class="sec-title">事件流 <span class="line"></span></div><div class="flow">' +
+      task.flow.map(function (f) {
+        return '<div class="flow-item' + (f.hi ? ' hi' : '') + '"><div class="flow-rail"><span class="flow-dot"></span></div>' +
+          '<div class="flow-main"><div class="flow-top"><span class="flow-who">' + escapeHtml(f.who) + '</span><span class="flow-time">' + escapeHtml(f.time) + '</span></div>' +
+          '<div class="flow-text">' + escapeHtml(f.text) + '</div></div></div>';
+      }).join('') + '</div></div>';
+
+    return { html: html, agent: a };
+  }
+
+  function renderDetail() {
+    var panel = $('detail');
+    var task = findTask(state.selectedId);
+    if (!task) {
+      panel.innerHTML = '<div class="empty">在左侧选一条任务，看任务书、证据与事件流</div>';
+      return;
+    }
+    var built = sectionsHtml(task);
+    var a = AGENTS[task.agent];
+    panel.innerHTML =
+      '<div class="detail-head">' +
+      '<div class="detail-top"><span class="detail-id">' + task.id + '</span>' + statusChip(task) + '</div>' +
+      '<h2>' + escapeHtml(task.title) + '</h2>' +
+      '<div class="detail-meta">' +
+      '<span>执行方 <b style="color:' + a.color + '">' + escapeHtml(a.name) + '</b></span>' +
+      '<span>发起 <b>' + escapeHtml(task.when) + '</b></span>' +
+      '<span>用时 <b>' + escapeHtml(task.duration) + '</b></span>' +
+      '</div></div>' +
+      '<div class="detail-body">' + built.html + '</div>';
+
+    var passBtn = $('passBtn');
+    if (passBtn) {
+      passBtn.addEventListener('click', function () { decide('pass'); });
+      $('rejectBtn').addEventListener('click', function () { decide('reject'); });
+    }
+  }
+
+  function decide(kind) {
+    var task = findTask(state.selectedId);
+    if (!task || task.status !== 'decision') return;
+    var comment = ($('decideComment') && $('decideComment').value || '').trim();
+    var time = nowTime();
+    if (kind === 'pass') {
+      task.status = 'done';
+      task.decided = true;
+      task.doneNote = '你已通过 · 证据已归档（输入 / 输出 / 结果 ' + task.evidence.length + ' 项）';
+      task.flow.push({ time: time, who: '你', text: '拍板：通过 → 任务完成并归档' + (comment ? '（备注：' + comment + '）' : ''), hi: true });
+      showToast(task.id + ' 已通过，证据已归档');
+    } else {
+      task.status = 'rework';
+      task.round = (task.round || 1) + 1;
+      task.userRejected = true;
+      task.rework = task.rework || null;
+      task.flow.push({ time: time, who: '你', text: '拍板：不通过 → 退回返工' + (comment ? '（意见：' + comment + '）' : ''), hi: true });
+      task.flow.push({ time: time, who: '工作台', text: '任务 REVIEWING → REWORK → QUEUED，等待第 ' + task.round + ' 轮执行', hi: false });
+      showToast(task.id + ' 已打回，附意见返工');
+    }
+    // 让新进入返工的任务显示拍板说明而不是「返工原因」
+    renderAll();
+  }
+
+  function nowTime() {
+    var d = new Date();
+    var h = String(d.getHours()).padStart(2, '0');
+    var m = String(d.getMinutes()).padStart(2, '0');
+    return h + ':' + m;
+  }
+
+  function selectTask(id) {
+    state.selectedId = id;
+    if (state.filter !== 'all' && state.filter !== 'active') {
+      var t = findTask(id);
+      if (t && !matchFilter(t, state.filter)) state.filter = 'all';
+    }
+    renderAll();
+    var panel = $('detail');
+    if (panel) panel.scrollTop = 0;
+  }
+
+  function setFilter(filter) {
+    state.filter = filter;
+    renderAll();
+  }
+
+  function renderAll() {
+    renderNav();
+    renderFilterChips();
+    renderList();
+    renderDetail();
+  }
+
+  function sendToSupervisor() {
+    var input = $('composerInput');
+    var text = (input.value || '').trim();
+    if (!text) {
+      showToast('先写一句你要做什么');
+      input.focus();
+      return;
+    }
+    var route = $('routeSelect').value;
+    var agent = route === 'auto' ? 'deepseek-acp' : route;
+    var id = 'T-00' + state.nextNew;
+    state.nextNew += 1;
+    var time = nowTime();
+    tasks.unshift({
+      id: id,
+      title: text.length > 26 ? text.slice(0, 26) + '…' : text,
+      agent: agent,
+      status: 'queued',
+      when: '今天 ' + time,
+      duration: '—',
+      brief: [text],
+      evidence: [evi('任务书 · 待生成', 'AI 主管正在拆任务书', '—', 'IN')],
+      flow: [
+        { time: time, who: '你', text: '在聊天框说：' + text, hi: false },
+        { time: time, who: 'AI 主管', text: route === 'auto' ? '已收到，正在生成任务书，并决定派给谁…' : '已收到，将按你的指定派给 ' + AGENTS[route].name + '…', hi: true }
+      ]
+    });
+    input.value = '';
+    state.filter = 'all';
+    state.selectedId = id;
+    renderAll();
+    showToast('已发给 AI 主管，正在拆任务书…');
+  }
+
+  function init() {
+    renderAll();
+    $('sendBtn').addEventListener('click', sendToSupervisor);
+    $('composerInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendToSupervisor();
+    });
+    $('decisionBadge').addEventListener('click', function () { setFilter(state.filter === 'decision' ? 'all' : 'decision'); });
+    document.querySelectorAll('.filter-chip').forEach(function (chip) {
+      chip.addEventListener('click', function () { setFilter(chip.getAttribute('data-filter')); });
+    });
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
