@@ -31,8 +31,10 @@
 
 ### 2.1.1 能不能「连 CC Switch」/「用 WorkBuddy 积分让 Codex 跑」？
 
-- **不能靠 CC Switch 把 Codex 的账记到 WorkBuddy 积分上**。CC Switch 的机制是：把 Codex / Claude Code 的模型请求转给它配置的**模型 API 端点**（OpenAI Chat/Responses、Anthropic Messages、Gemini 等，凭 URL + API Key，按该供应商计费）；它不生产 token。WorkBuddy 积分是 WorkBuddy 自己产品（桌面本地助理、云端任务）调用模型的计费单位，文档中没有对外暴露「OpenAI/Anthropic 兼容、按 WorkBuddy 积分结算」的模型端点。CC Switch 里 WorkBuddy 只是「共存」管理的**被管理工具**（管理它自己的模型/供应商配置，例如 WorkBuddy 自定义模型接第三方 Key，费用付给第三方），不是 CC Switch 的供应商。
-- **想「用 WorkBuddy 积分干活」的正路**：把任务派给 WorkBuddy 当执行方（Open API `localassistant/message` 或云端任务 `/tasks`），消耗的是 WorkBuddy 积分；不是让 Codex 借 WorkBuddy 的积分。这正是工作台任务级路由存在的意义：同一件事，分给 WorkBuddy（花积分）还是 Codex（用其订阅/API），由人/主管选。
+- **官方接口层面：CC Switch 本身不能把 Codex 的账记到 WorkBuddy 积分上**。CC Switch 只把 Codex / Claude Code 的模型请求转给它配置的模型 API 端点（OpenAI Chat/Responses、Anthropic Messages 等，凭 URL + API Key），它不生产 token；WorkBuddy **官方 Open API** 没有对外暴露「OpenAI/Anthropic 兼容、按积分结算」的模型端点（只有本地助理消息、云端任务、ACP、产物、兑换码）。
+- **但社区有「WorkBuddy 反向代理」让这件事今天可行**（2026-12-24 看到 CC Switch 截图并调研）：开源项目 `workbuddy2api`（`codebuddy2openai`）、`workbuddy-api-proxy`、`workbuddy2api-panel` 等——读取已登录 WorkBuddy 桌面端的登录态（如 `%LOCALAPPDATA%\CodeBuddyExtension\Data\Public\auth\*.info`）或走 OAuth，把请求转发到腾讯后端，在本地暴露 OpenAI 兼容 `/v1/chat/completions`、`/v1/responses`（Codex）、`/v1/messages`（Claude Code）与 `/v1/models`。截图里的组合：反代监听 `127.0.0.1:7864` → CC Switch 的 Codex 供应商「WorkBuddy反向代理」，API 地址 `http://127.0.0.1:7864/v1`，模型映射 `GLM 5.3 Flash → cn:glm-5.3-flash`、`DeepSeek V4.1 Flash → cn:deepseek-v4.1-flash` → Codex 选这些模型时消耗 WorkBuddy 积分。
+- **该反代是非官方逆向，风险自担、不进核心依赖**：依赖桌面端登录态与私有上游接口，客户端更新/风控可能随时失效（账号风险、条款合规未评估）；上游内容审核/上下文会被处理（项目自带 `--desensitize` 脱敏，Codex 请求做投影压缩）；要谨慎对待读取登录态凭据的第三方程序（别用来源不明二进制、别监听 `0.0.0.0`、凭据别入仓库）。标注为「实验/可选通道」，官方 Open API + 令牌路线仍是主路。
+- **想「用 WorkBuddy 积分干活」的两条路**：A. 把任务派给 WorkBuddy 当执行方（官方 Open API，积分在 WorkBuddy 内结算；但无项目分组/模型参数，见 §8.1）；B. 让 Codex 等本机 Agent 走社区反代（积分按 WorkBuddy 桌面订阅抵扣、模型可选 GLM/DeepSeek、Codex 的工具与沙箱照用）。工作台只按任务路由到对应执行方/通道，不需要直接控制 CC Switch。
 - **工作台能「连」CC Switch 吗**：官方文档没有 CLI / HTTP 管理 API，CC Switch 只有 GUI、本地路由代理（`127.0.0.1:15721`，只面向被接管应用的模型流量）和本地 SQLite（`~/.cc-switch/`）；工作台**不程序化驱动**它。可做的是「共处」：CC Switch 负责把执行器的模型接入配好（如给 Codex 配 GLM 的 Key/路由），工作台负责派单与验收，二者靠执行器自身配置衔接；CC Switch 的「MCP 同步」也可顺带把本工作台的 MCP 配置分发到各 CLI，但不是核心依赖。
 - 想做「按任务指定模型」：优先用执行器自身支持的字段（DeepSeek ACP `session/set_config_option` 已实测；Codex `-m`/provider 配置）；WorkBuddy 走 Open API 时没有模型参数，只能写进文本，未验证。
 
