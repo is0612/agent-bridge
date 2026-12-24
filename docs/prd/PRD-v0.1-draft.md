@@ -71,7 +71,24 @@
 
 **做**：本机单机；AI 主管 = ChatGPT 桌面（MCP 接入）；1–2 个本机执行 Agent（先接已具备适配基础的 DeepSeek Harness / Codex CLI）；任务状态机 + 结果回流 + 证据落盘 + 主管初审 + 人拍板；任务列表查看。
 
-**不做**：多用户、云同步、多电脑；WorkBuddy 完整控制（只读状态可保留）；自动购买 API / 计费；复杂蜂巢式多智能体。
+**不做**：多用户、云同步、多电脑；自动购买 API / 计费；复杂蜂巢式多智能体。
+
+### 8.1 补充：WorkBuddy 也能当执行方（官方 Open API，2026-12-24 查文档；待令牌实测）
+
+之前实验只做了 WorkBuddy 的「只读在线状态」占位（当时任务书只要求只读，且本机无令牌 → `unknown / missing_token`）。查官方 Open API 文档后发现还有可写接口，**WorkBuddy 桌面助理可以作为执行方接入，不需要爬界面**：
+
+| 能力 | 接口 | Scope |
+|---|---|---|
+| 查 PC 本地助理是否在线 | `GET /openapi/v2/localassistant` | `user.localassistant.readable` |
+| **发消息给本地助理，触发其执行任务** | `POST /openapi/v2/localassistant/message`（`{content, msg_type:"text"}`） | `user.localassistant.invokable` |
+| **读消息历史 / 增量轮询回复** | `GET /openapi/v2/localassistant/message`（`limit/offset` 或 `message_id` 增量） | `user.localassistant.readable` |
+| 回答助理的 AskQuestion / 工具审批 | 同上 POST，`msg_type: "permission_response"` | `user.localassistant.invokable` |
+
+另有一条与本地桌面助理不同的链路：云端任务 `POST/GET /openapi/v2/tasks` + ACP/SSE 通道 + 会话产物（云端沙箱，不控制本机电脑）。
+
+接入前提：在 WorkBuddy 开放平台建应用拿 `client_id` / `client_secret` → OAuth 2.1 用户授权 → 拿带上面 scope 的 token（可用环境变量 `WORKBUDDY_ACCESS_TOKEN` 注入）。
+
+注意：`permission_response` 能让程序替用户回答工具审批——必须只做「转给你审批」，不能自动放行。
 
 ## 9. 约束与风险
 
@@ -87,7 +104,7 @@
 2. 主管初审的「合格」标准：由主管 AI 自己判断，还是先给你一份可编辑的验收清单？
 3. 哪些任务算高风险需要人审批（完全访问任务的默认策略）？
 4. v0.1 界面：先「聊天框 + MCP + CLI」跑通，还是直接做本地网页任务台？
-5. 先接哪个执行 Agent：DeepSeek Harness、Codex CLI，还是别的本机 AI 软件？
+5. 先接哪个执行 Agent：DeepSeek Harness、Codex CLI，还是 WorkBuddy（后者需先申请 Open API 应用与令牌）？
 6. 执行结果的形态：文件？代码 diff？文字报告？截图？需要统一成什么信封？
 7. 技术栈（前端/后端/数据库）与仓库结构；是否复用 `docs/lab/` 原型的思路重写。
 
