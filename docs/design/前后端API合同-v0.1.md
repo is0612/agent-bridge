@@ -23,6 +23,7 @@ Go 绑定 `127.0.0.1` 随机端口，校验精确 Host、允许的壳 Origin、�
 |POST P/tasks，GET P/tasks，GET T|GPT 建单，授权成员按状态、Agent 查询|201 任务，列表或详情含 ETag|
 |POST T/enqueue，POST T/rework|主管或有效代理，修订依据、输入引用|202 排队或待审批，无直接发送保证|
 |POST T/cancel，POST T/reconcile|所有者或授权主管，原因、对账证据引用|202 取消请求或只读核对，不接受强制成功参数|
+|GET T/cancel-cases，POST T/cancel-cases/{id}/decision|仅所有者，attempt_id、case_version、evidence_hash、verdict、reason、原生确认票据|按[取消裁定](任务状态机与调度合同-v0.1.md)返回案件与任务新版本，不提供验收选项|
 |GET T/attempts，GET T/events，GET T/artifacts|项目范围只读，可过滤 attempt_id|有序历史、证据清单|
 |GET P/review-inbox，POST T/review-start|授权审核主体，after、wait_ms ≤ 20000，尝试与摘要|只读等候返回未处理包或空列表，另行开始审核|
 |POST T/reviews，POST T/acceptance|审核者逐项意见或 GPT 汇总，验收仅 GPT|201 Review 和任务新版本，分歧时仍为 REVIEWING|
@@ -33,6 +34,10 @@ Go 绑定 `127.0.0.1` 随机端口，校验精确 Host、允许的壳 Origin、�
 |GET P/events，GET P/events/stream|项目观察者，after|补拉事件或 SSE|
 
 GPT `task_submit` 依次调用建单与入队，用稳定派生子键，中断后按原键补齐。`task_get` 读详情，`review_wait` 拉取收件箱，`review_submit` 用独立子键启动审核并提交意见，`acceptance_submit` 单独验收。未处理收件箱按状态查询，不能仅按新事件过滤，防止取到包后断线永久漏审。UI 不提供修改 state 的通用接口。
+
+### P1-01、P1-03 · v0.1 修订 1
+
+【设计】审核上下文由受信连接绑定，review-start 和后续提交按[四层验证](总体架构设计-v0.1.md)复查，客户端传入的模型名、角色和线程号不授予身份。曾发生在途取消竞态时，验收需显式携带 `decision_event` 并校验与最新清单、裁定后新审核的关系。OPEN 时返回 409 `CANCEL_RACE_OPEN`。取消在 VERIFYING 时仅所有者可登记竞态。裁定请求沿用幂等键及任务 If-Match，案件版本或证据过期返回 412，非法裁定返回 409，无权返回 403。只读核对、执行管道和 MCP 均无裁定权。
 
 ## 示例
 
