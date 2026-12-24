@@ -129,6 +129,11 @@
 
 工作台策略：执行方适配器做成可插拔，每个执行方声明 `supportsHeadless`、`supportsModelSelection`、`supportsComputerControl` 等能力；v0.1 只接可无头调用的（Codex、DeepSeek，Gemini 待 `agy` 或 API key）。
 
+**v0.1 范围决定（2026-12-24）**：**只接 Codex CLI + DeepSeek Harness 两个执行方**；Gemini（桌面 App / `agy` / API key）与 WorkBuddy 均暂缓，不进 v0.1。后续可按同一适配器接口再加。
+- Codex：用 ChatGPT 桌面附带的 `codex.exe`（0.180.0-alpha.5），走用户在 CC Switch 配好的供应商/账号；无头 `codex exec --json`，权限用任务级 sandbox/审批策略。
+- DeepSeek Harness：`dsh.cmd --profile acp`，模型路由用会话级 `session/set_config_option`（如 `["deepseek-account","deepseek-flash"]`）。
+- 两者都已在 lab 真实验证过（`T-MVP-20261223-CODEX-001`、`T-MVP-20261223-DS-001`）。
+
 ## 9. 约束与风险
 
 - **完全权限执行器**必须配人工闸门：高风险任务（删除、写工作区、推送 Git、部署、数据库变更等）需明确审批；过程留证据可追溯。
