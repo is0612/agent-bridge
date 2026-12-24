@@ -103,7 +103,9 @@ CREATE TABLE tasks (
   spec_hash TEXT NOT NULL,
   plan_id TEXT NOT NULL,
   criteria_json TEXT NOT NULL,
-  state TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('DRAFT','WAITING_APPROVAL','QUEUED','DISPATCHING',
+    'ACKED','RUNNING','CANCELLING','UNKNOWN_DELIVERY','VERIFYING','DELIVERED','REVIEWING',
+    'PENDING_ACCEPTANCE','REWORK','FAILED','ACCEPTED','CANCELLED')),
   priority INTEGER NOT NULL,
   deadline_ms INTEGER NOT NULL,
   pin_agent_id TEXT,
@@ -160,12 +162,13 @@ CREATE TABLE task_attempts (
   input_hash TEXT NOT NULL,
   caps_digest TEXT NOT NULL,
   epoch INTEGER NOT NULL CHECK (epoch > 0),
-  phase TEXT NOT NULL,
+  phase TEXT NOT NULL CHECK (phase IN ('PREPARED','INTENT','ACKED','RUNNING','CANCELLING',
+    'UNKNOWN','VERIFYING','CLOSED')),
   last_confirmed_phase TEXT,
   lease_owner TEXT,
   lease_until_ms INTEGER,
   remote_ref TEXT,
-  outcome TEXT,
+  outcome TEXT CHECK (outcome IS NULL OR outcome IN ('DELIVERED','FAILED','CANCELLED','UNSENT')),
   manifest_hash TEXT,
   cancel_requested_ms INTEGER,
   reconciliation_ref TEXT,
@@ -212,9 +215,15 @@ CREATE TABLE task_events (
   seq INTEGER NOT NULL CHECK (seq > 0),
   source_key TEXT NOT NULL,
   actor TEXT NOT NULL,
+  -- The frozen contract does not yet define the complete type enumeration.
+  -- Keep type open until the owner-approved list is added to the frozen contract.
   type TEXT NOT NULL,
-  before_state TEXT NOT NULL,
-  after_state TEXT NOT NULL,
+  before_state TEXT NOT NULL CHECK (before_state IN ('DRAFT','WAITING_APPROVAL','QUEUED','DISPATCHING',
+    'ACKED','RUNNING','CANCELLING','UNKNOWN_DELIVERY','VERIFYING','DELIVERED','REVIEWING',
+    'PENDING_ACCEPTANCE','REWORK','FAILED','ACCEPTED','CANCELLED')),
+  after_state TEXT NOT NULL CHECK (after_state IN ('DRAFT','WAITING_APPROVAL','QUEUED','DISPATCHING',
+    'ACKED','RUNNING','CANCELLING','UNKNOWN_DELIVERY','VERIFYING','DELIVERED','REVIEWING',
+    'PENDING_ACCEPTANCE','REWORK','FAILED','ACCEPTED','CANCELLED')),
   task_version INTEGER NOT NULL CHECK (task_version > 0),
   trace_id TEXT NOT NULL,
   payload_json TEXT NOT NULL,
@@ -616,13 +625,15 @@ CREATE TRIGGER resolved_cancel_cases_no_delete BEFORE DELETE ON cancel_cases
 WHEN OLD.status='RESOLVED'
 BEGIN SELECT RAISE(ABORT, 'resolved cancel cases are immutable'); END;
 
--- An OPEN cancel case blocks normal completion, review, acceptance, and a new
--- attempt. The runner should resolve the case in one transaction before retrying.
+-- While an OPEN case exists, only VERIFYING <-> UNKNOWN_DELIVERY reconciliation
+-- may change the task state. All other defined state transitions are blocked.
 CREATE TRIGGER open_cancel_blocks_task_update
 BEFORE UPDATE OF state ON tasks
 WHEN EXISTS (SELECT 1 FROM cancel_cases c
-             WHERE c.project_id=NEW.project_id AND c.task_id=NEW.id AND c.status='OPEN')
- AND NEW.state IN ('DELIVERED','REVIEWING','PENDING_ACCEPTANCE','ACCEPTED','QUEUED','DISPATCHING')
+             WHERE c.project_id=OLD.project_id AND c.task_id=OLD.id AND c.status='OPEN')
+ AND OLD.state<>NEW.state
+ AND NOT (OLD.state IN ('VERIFYING','UNKNOWN_DELIVERY')
+          AND NEW.state IN ('VERIFYING','UNKNOWN_DELIVERY'))
 BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks task transition'); END;
 
 CREATE TRIGGER open_cancel_blocks_attempt_insert
@@ -631,14 +642,51 @@ WHEN EXISTS (SELECT 1 FROM cancel_cases c
              WHERE c.project_id=NEW.project_id AND c.task_id=NEW.task_id AND c.status='OPEN')
 BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks new attempt'); END;
 
--- This trigger prevents acceptance rows while a race is open. It is a guard,
--- not an identity or permission check.
-CREATE TRIGGER open_cancel_blocks_acceptance
-BEFORE INSERT ON reviews
-WHEN NEW.kind='ACCEPTANCE'
+-- Frozen P1-03: no dispatch or completion while unresolved. No-op metadata
+-- writes and the corresponding two reconciliation phases remain possible.
+CREATE TRIGGER open_cancel_blocks_attempt_progress
+BEFORE UPDATE OF phase,closed_ms,outcome ON task_attempts
+WHEN EXISTS (SELECT 1 FROM cancel_cases c
+             WHERE c.project_id=OLD.project_id AND c.task_id=OLD.task_id AND c.status='OPEN')
+ AND (NEW.closed_ms IS NOT OLD.closed_ms OR NEW.outcome IS NOT OLD.outcome
+      OR (OLD.phase<>NEW.phase AND NOT (OLD.phase IN ('VERIFYING','UNKNOWN')
+          AND NEW.phase IN ('VERIFYING','UNKNOWN'))))
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks attempt progress'); END;
+
+CREATE TRIGGER open_cancel_blocks_transition_event
+BEFORE INSERT ON task_events
+WHEN NEW.before_state<>NEW.after_state
  AND EXISTS (SELECT 1 FROM cancel_cases c
              WHERE c.project_id=NEW.project_id AND c.task_id=NEW.task_id AND c.status='OPEN')
-BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks acceptance'); END;
+ AND NOT (NEW.before_state IN ('VERIFYING','UNKNOWN_DELIVERY')
+          AND NEW.after_state IN ('VERIFYING','UNKNOWN_DELIVERY'))
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks transition event'); END;
+
+-- Freeze contract says no ordinary review during an OPEN case. Evidence events,
+-- artifacts and case_artifacts may still be appended for later adjudication.
+CREATE TRIGGER open_cancel_blocks_review_context_insert
+BEFORE INSERT ON review_contexts
+WHEN EXISTS (SELECT 1 FROM cancel_cases c
+             WHERE c.project_id=NEW.project_id AND c.task_id=NEW.task_id AND c.status='OPEN')
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks review context'); END;
+
+CREATE TRIGGER open_cancel_blocks_review_insert
+BEFORE INSERT ON reviews
+WHEN EXISTS (SELECT 1 FROM cancel_cases c
+             WHERE c.project_id=NEW.project_id AND c.task_id=NEW.task_id AND c.status='OPEN')
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks review'); END;
+
+CREATE TRIGGER open_cancel_blocks_review_artifact_insert
+BEFORE INSERT ON review_artifacts
+WHEN EXISTS (SELECT 1 FROM cancel_cases c
+             WHERE c.project_id=NEW.project_id AND c.task_id=NEW.task_id AND c.status='OPEN')
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks review artifact link'); END;
+
+CREATE TRIGGER open_cancel_blocks_review_reference_insert
+BEFORE INSERT ON review_references
+WHEN EXISTS (SELECT 1 FROM cancel_cases c
+             WHERE c.project_id=NEW.project_id AND c.task_id=NEW.task_id AND c.status='OPEN')
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks review reference'); END;
 
 -- The following semantics are intentionally left to separate tests:
 -- * owner authorization and review-context freshness

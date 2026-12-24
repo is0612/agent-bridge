@@ -1,19 +1,37 @@
 {
   "status": "NOT_RUN",
   "baseline": "6efec6d3b68c6eed4c80fda35e2e966d6b33f466",
+  "enumerations": {
+    "task_states": ["DRAFT","WAITING_APPROVAL","QUEUED","DISPATCHING","ACKED","RUNNING","CANCELLING","UNKNOWN_DELIVERY","VERIFYING","DELIVERED","REVIEWING","PENDING_ACCEPTANCE","REWORK","FAILED","ACCEPTED","CANCELLED"],
+    "attempt_phases": ["PREPARED","INTENT","ACKED","RUNNING","CANCELLING","UNKNOWN","VERIFYING","CLOSED"],
+    "attempt_outcomes": ["DELIVERED","FAILED","CANCELLED","UNSENT"]
+  },
+  "deferred": {"task_events.type":"Q07: no approved value list; retain TEXT NOT NULL without enum CHECK"},
+  "unique_constraints": [
+    {"name":"UNIQUE(project_id, task_id, no)","table":"task_attempts","columns":["project_id","task_id","no"],"expected":2067,
+     "source":"A_B","control":{"id":"A_NUMBER","no":77,"dispatch_key":"number","session_id":null,"phase":"CLOSED","closed_ms":1700000003000,"outcome":"UNSENT"},"conflict":{"no":1}},
+    {"name":"one_open_attempt","table":"task_attempts","columns":["project_id","task_id"],"predicate":"closed_ms IS NULL","expected":2067,
+     "source":"A_B","control":{"id":"A_OPEN","no":78,"dispatch_key":"open","session_id":null,"phase":"CLOSED","closed_ms":1700000003000,"outcome":"UNSENT"},"conflict":{"phase":"PREPARED","closed_ms":null,"outcome":null}},
+    {"name":"one_session_use","table":"task_attempts","columns":["project_id","session_id"],"predicate":"closed_ms IS NULL AND session_id IS NOT NULL","expected":2067,
+     "scope":"same DDL in isolated index unit plus full-schema joint conflict and reuse after close"},
+    {"name":"one_active_memory","table":"project_memories","columns":["project_id","topic"],"predicate":"status='ACTIVE'","expected":2067,
+     "source":"M_B","control":{"id":"M_UNIQUE","rev":77,"status":"CANDIDATE"},"conflict":{"status":"ACTIVE"}},
+    {"name":"UNIQUE(project_id, business_key)","table":"tasks","columns":["project_id","business_key"],"expected":2067,
+     "source":"T_B","control":{"id":"T_UNIQUE","business_key":"fixture/unused"},"conflict":{"business_key":"fixture/task-B"}}
+  ],
   "cases": [
-    {"id":"N1","table":"task_attempt_links","where":{"project_id":"P_A","task_id":"T_A"},"overrides":{"attempt_id":"A_B"},"expected":787},
-    {"id":"N2","table":"approvals","where":{"id":"AP_A"},"overrides":{"task_id":"T_B","attempt_id":null,"binding_level":"TASK","target_agent_id":null},"expected":787},
-    {"id":"N3","table":"agent_sessions","where":{"id":"S_A"},"overrides":{"agent_id":"EX_B"},"expected":787},
-    {"id":"N4","table":"review_artifacts","where":{"review_id":"R_A","artifact_id":"AR_A"},"overrides":{"artifact_id":"AR_B"},"expected":787},
-    {"id":"N5a","table":"handoff_records","where":{"id":"H_A"},"overrides":{"from_attempt":"A_B","from_agent":"EX_B"},"expected":787},
-    {"id":"N5b","table":"handoff_records","where":{"id":"H_A"},"overrides":{"to_attempt":"A_B","to_agent":"EX_B"},"expected":787},
-    {"id":"N6","table":"task_attempts","where":{"id":"A_A"},"overrides":{"session_id":"S_A2"},"expected":787},
-    {"id":"N7a","table":"handoff_records","where":{"id":"H_A"},"overrides":{"task_id":null},"expected":275},
-    {"id":"N7b","table":"approvals","where":{"id":"AP_A"},"overrides":{"binding_level":"ATTEMPT","attempt_id":null},"expected":275},
-    {"id":"N8a","table":"projects","where":{"id":"P_A"},"overrides":{"supervisor_id":"GPT_B"},"expected":787},
-    {"id":"N8b","table":"project_memories","where":{"id":"M_A"},"overrides":{"source_event":"EV_B"},"expected":787},
-    {"id":"N8c","table":"decision_records","where":{"id":"D_A"},"overrides":{"supersedes_id":"D_B"},"expected":787},
-    {"id":"N8d","table":"review_contexts","where":{"id":"RC_A"},"overrides":{"reviewer_id":"GPT_B"},"expected":787}
+    {"id":"N1","table":"task_attempt_links","styles":["insert","update"],"where":{"project_id":"P_A","task_id":"T_A"},"overrides":{"attempt_id":"A_B"},"expected":787},
+    {"id":"N2","table":"approvals","styles":["insert","update"],"where":{"id":"AP_A"},"control":{"attempt_id":null,"binding_level":"TASK","target_agent_id":null},"overrides":{"task_id":"T_B"},"expected":787},
+    {"id":"N3","table":"agent_sessions","styles":["insert","update"],"where":{"id":"S_A"},"overrides":{"agent_id":"EX_B"},"expected":787},
+    {"id":"N4","table":"review_artifacts","styles":["insert","update"],"where":{"review_id":"R_A","artifact_id":"AR_A"},"overrides":{"artifact_id":"AR_B"},"expected":787},
+    {"id":"N5a","table":"handoff_records","styles":["insert"],"where":{"id":"H_A"},"overrides":{"from_attempt":"A_B"},"expected":787},
+    {"id":"N5b","table":"handoff_records","styles":["insert"],"where":{"id":"H_A"},"overrides":{"to_attempt":"A_B"},"expected":787},
+    {"id":"N6","table":"task_attempts","styles":["insert"],"where":{"id":"A_A"},"control":{"dispatch_key":"n6","no":79,"phase":"CLOSED","outcome":"FAILED","closed_ms":1700000003000},"overrides":{"session_id":"S_A2"},"expected":787},
+    {"id":"N7a","table":"handoff_records","styles":["insert"],"where":{"id":"H_A"},"overrides":{"task_id":null},"expected":275},
+    {"id":"N7b","table":"approvals","styles":["insert","update"],"where":{"id":"AP_A"},"overrides":{"attempt_id":null},"expected":275},
+    {"id":"N8a","table":"projects","styles":["update"],"where":{"id":"P_A"},"overrides":{"supervisor_id":"GPT_B"},"expected":787},
+    {"id":"N8b","table":"project_memories","styles":["update"],"where":{"id":"M_A"},"overrides":{"source_event":"EV_B"},"expected":787},
+    {"id":"N8c","table":"decision_records","styles":["insert"],"where":{"id":"D_A"},"control":{"rev":2,"supersedes_id":"D_A"},"overrides":{"supersedes_id":"D_B"},"expected":787},
+    {"id":"N8d","table":"review_contexts","styles":["insert"],"where":{"id":"RC_A"},"overrides":{"reviewer_id":"GPT_B","principal":"principal-supervisor-B"},"expected":787}
   ]
 }
