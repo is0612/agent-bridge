@@ -1115,12 +1115,10 @@ def acl_self_test():
 
     owner_allow = (0, 0, OWNER_RIGHTS_SID, 0x001F01FF)
 
-    def owner_rights(role='workspace', owner=user, observed=obj, entries=(owner_allow,),
-                     grant=True):
+    def owner_rights(role='workspace', owner=user, observed=obj, entries=(owner_allow,)):
         for entry in entries:
             check_ace(role, user, *entry, owner=owner, expected_identity=obj,
                       observed_identity=observed)
-        check_grant(role, grant, ACCESS_MASKS[role] if grant else 0)
 
     for role in ('workspace', 'file'):
         example('owner-rights-' + role, lambda: owner_rights(role))
@@ -1143,14 +1141,151 @@ def acl_self_test():
     example('owner-rights-unsupported-flags',
             lambda: owner_rights(entries=((0, 0x80, OWNER_RIGHTS_SID, 2),)), True)
     for flags in (0, 0x10):
-        entries = ((1, flags, OWNER_RIGHTS_SID, 2), owner_allow)
-        example('owner-rights-denied-' + hex(flags),
-                lambda: owner_rights(entries=entries, grant=False), True)
-        example('owner-rights-granted-' + hex(flags), lambda: owner_rights(entries=entries))
+        deny = (1, flags, OWNER_RIGHTS_SID, 2)
+        example('owner-rights-deny-then-allow-' + hex(flags),
+                lambda: owner_rights(entries=(deny, owner_allow)))
+        example('owner-rights-allow-then-deny-' + hex(flags),
+                lambda: owner_rights(entries=(owner_allow, deny)))
+        example('owner-rights-deny-wrong-owner-' + hex(flags),
+                lambda: owner_rights(owner=outsider, entries=(deny,)), True)
 
     print(json.dumps({'scope': 'simulated policy only', 'windows_acl': 'NOT_TESTED',
                       'V02': 'NOT_TESTED', 'cases': results}, indent=2))
     check(all(r['status'] == 'PASS' for r in results), 'policy example failed')
+
+
+def windows_accesscheck_self_test():
+    """Use native security descriptors in memory, without attaching them to objects."""
+    if os.name != 'nt':
+        print(json.dumps({'windows_accesscheck': 'NOT_TESTED', 'reason': 'requires Windows'}))
+        return
+
+    import ctypes as c
+    from contextlib import ExitStack
+    from ctypes import wintypes as w
+
+    api = c.WinDLL('advapi32', use_last_error=True)
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    P, D, B = c.c_void_p, w.DWORD, w.BOOL
+    PP, PD, PB = c.POINTER(P), c.POINTER(D), c.POINTER(B)
+
+    def bind(lib, name, result, *args):
+        fn = getattr(lib, name)
+        fn.argtypes, fn.restype = args, result
+        return fn
+
+    def require(ok):
+        if not ok:
+            raise c.WinError(c.get_last_error())
+
+    close = bind(kernel, 'CloseHandle', B, P)
+    free = bind(kernel, 'LocalFree', P, P)
+    valid_sid = bind(api, 'IsValidSid', B, P)
+    sid_string = bind(api, 'ConvertSidToStringSidW', B, P, PP)
+
+    def sid_text(sid):
+        check(sid and valid_sid(sid), 'invalid SID in test input')
+        text = P()
+        require(sid_string(sid, c.byref(text)))
+        try:
+            return c.wstring_at(text.value)
+        finally:
+            free(text)
+
+    with ExitStack() as cleanup:
+        process = bind(kernel, 'GetCurrentProcess', P)()
+        token, duplicate = P(), P()
+        require(bind(api, 'OpenProcessToken', B, P, D, PP)(process, 0xA, c.byref(token)))
+        cleanup.callback(close, token)
+        require(bind(api, 'DuplicateToken', B, P, D, PP)(token, 2, c.byref(duplicate)))
+        cleanup.callback(close, duplicate)
+        user = c.create_string_buffer(1024)
+        size = D()
+        require(bind(api, 'GetTokenInformation', B, P, D, P, D, PD)(
+            token, 1, user, c.sizeof(user), c.byref(size)))
+        current = sid_text(c.cast(user, PP)[0])
+        other = SYSTEM_SID if current != SYSTEM_SID else ADMINS_SID
+        build = bind(api, 'ConvertStringSecurityDescriptorToSecurityDescriptorW',
+                     B, w.LPCWSTR, D, PP, PD)
+        get_owner = bind(api, 'GetSecurityDescriptorOwner', B, P, PP, PB)
+        get_dacl = bind(api, 'GetSecurityDescriptorDacl', B, P, PB, PP, PB)
+        get_ace = bind(api, 'GetAce', B, P, D, PP)
+        acl_info = bind(api, 'GetAclInformation', B, P, P, D, D)
+        access = bind(api, 'AccessCheck', B, P, P, D, P, P, PD, PD, PB)
+        role = 'workspace'
+        requested = ACCESS_MASKS[role]
+        owner_allow = (0, OWNER_RIGHTS_SID, requested)
+        owner_deny = (1, OWNER_RIGHTS_SID, 2)
+        user_allow = (0, current, requested)
+        user_deny = (1, current, 2)
+        object_ace = (5, current, 2)
+        cases = (
+            ('owner-allow', current, (owner_allow,), 'PASS'),
+            ('owner-deny', current, (owner_deny,), 'BLOCKED'),
+            ('user-deny-before-owner-allow', current, (user_deny, owner_allow), 'BLOCKED'),
+            ('owner-allow-before-user-deny', current, (owner_allow, user_deny), 'PASS'),
+            ('owner-deny-before-user-allow', current, (owner_deny, user_allow), 'BLOCKED'),
+            ('user-allow-before-owner-deny', current, (user_allow, owner_deny), 'PASS'),
+            ('owner-mismatch', other, (owner_allow,), 'NOT_TESTED'),
+            ('unsupported-ace', current, (owner_allow, object_ace), 'NOT_TESTED'),
+        )
+        results = []
+        for name, owner, entries, expected in cases:
+            tokens = {0: 'A', 1: 'D', 5: 'OA'}
+            dacl = ''.join(f'({tokens[kind]};;{mask:#x};'
+                           f'{"00000000-0000-0000-0000-000000000001" if kind == 5 else ""};;{sid})'
+                           for kind, sid, mask in entries)
+            sd = P()
+            require(build(f'O:{owner}G:{current}D:{dacl}', 1, c.byref(sd), None))
+            try:
+                actual_owner, acl, present, defaulted = P(), P(), B(), B()
+                require(get_owner(sd, c.byref(actual_owner), c.byref(defaulted)))
+                require(get_dacl(sd, c.byref(present), c.byref(acl), c.byref(defaulted)))
+                info = (D * 3)()
+                check(present.value and acl.value, 'missing test DACL')
+                require(acl_info(acl, info, c.sizeof(info), 2))
+                check(info[0] == len(entries), 'unexpected test ACE count')
+                decoded = []
+                for index, (expected_kind, expected_sid, expected_mask) in enumerate(entries):
+                    entry = P()
+                    require(get_ace(acl, index, c.byref(entry)))
+                    kind, flags = c.string_at(entry, 2)
+                    mask = D.from_address(entry.value + 4).value
+                    check((kind, flags, mask) == (expected_kind, 0, expected_mask),
+                          'unexpected test ACE or order')
+                    sid = sid_text(entry.value + 8) if kind in (0, 1) else None
+                    check(sid is None or sid == expected_sid, 'unexpected test ACE SID or order')
+                    decoded.append((kind, flags, sid, mask))
+
+                owner_sid = sid_text(actual_owner)
+                check(owner_sid == owner, 'unexpected test descriptor owner')
+                policy, observed, reason, granted = 'PASS', 'NOT_TESTED', '', None
+                try:
+                    check_owner(role, owner_sid, current)
+                    for entry in decoded:
+                        # The synthetic identity exercises only the policy gate.
+                        check_ace(role, current, *entry, owner=owner_sid,
+                                  expected_identity=(1, 1), observed_identity=(1, 1))
+                except AssertionError as exc:
+                    policy, reason = 'BLOCKED', str(exc)
+                else:
+                    mapping = (D * 4)(0x120089, 0x120116, 0x1200A0, 0x1F01FF)
+                    privileges = c.create_string_buffer(4096)
+                    capacity, rights, allowed = D(c.sizeof(privileges)), D(), B()
+                    require(access(sd, duplicate, requested, mapping, privileges, c.byref(capacity),
+                                   c.byref(rights), c.byref(allowed)))
+                    granted = hex(rights.value)
+                    observed = 'PASS' if allowed.value and rights.value == requested else 'BLOCKED'
+                expected_policy = 'BLOCKED' if expected == 'NOT_TESTED' else 'PASS'
+                results.append({'id': name, 'policy': policy, 'accesscheck': observed,
+                                'granted': granted, 'expected_accesscheck': expected, 'reason': reason,
+                                'status': 'PASS' if (policy, observed) == (expected_policy, expected)
+                                else 'FAIL'})
+            finally:
+                free(sd)
+        print(json.dumps({'scope': 'native Windows AccessCheck with in-memory descriptors',
+                          'other_tokens': 'NOT_TESTED', 'cases': results}, indent=2))
+        check(all(row['status'] == 'PASS' for row in results), 'Windows AccessCheck case failed')
 
 
 def main():
@@ -1209,5 +1344,7 @@ def main():
 if __name__ == '__main__':
     if sys.argv[1:] == ['--acl-self-test']:
         acl_self_test()
+    elif sys.argv[1:] == ['--windows-accesscheck-self-test']:
+        windows_accesscheck_self_test()
     else:
         main()
