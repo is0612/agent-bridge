@@ -47,6 +47,7 @@ def record(case_id, action):
 TI_SID = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
 SYSTEM_SID = 'S-1-5-18'
 ADMINS_SID = 'S-1-5-32-544'
+OWNER_RIGHTS_SID = 'S-1-3-4'
 ACCESS_MASKS = {'system_root': 0x200A0, 'ancestor': 0x200A0, 'parent': 0x200A4,
                 'workspace': 0x1201FF, 'file': 0x13019F}
 
@@ -107,12 +108,19 @@ def check_owner(role, owner, current, service=None):
         check(owner in (current, SYSTEM_SID, ADMINS_SID), 'untrusted object owner')
 
 
-def check_ace(role, current, kind, flags, sid, mask):
+def check_ace(role, current, kind, flags, sid, mask, *, owner=None,
+              expected_identity=None, observed_identity=None):
     check(role in ACCESS_MASKS and current and sid and kind in (0, 1) and not flags & ~0x1F,
           'unsupported ACE or identity')
+    # sid comes from IsValidSid and ConvertSidToStringSidW, never account lookup.
+    if sid == OWNER_RIGHTS_SID:
+        check(role in ('workspace', 'file') and owner == current,
+              'OWNER RIGHTS requires a current-user-owned workspace or file')
+        same_identity(expected_identity, observed_identity)
+        check(not mask & ~(0x001F01FF | 0xF0000000), 'unclassified OWNER RIGHTS access mask')
     # AccessCheck processes DENY in token/ACL order. Never subtract it by hand
     # to cancel a suspicious ALLOW. TI is not a trusted ACE principal here.
-    if kind == 1 or sid in (current, SYSTEM_SID, ADMINS_SID):
+    if kind == 1 or sid == OWNER_RIGHTS_SID or sid in (current, SYSTEM_SID, ADMINS_SID):
         return
     upper = role in ('ancestor', 'system_root')
     if upper and flags & 8:  # inherit-only: recheck on the actual descendants
@@ -145,7 +153,7 @@ def windows_attributes(path):
     return flags
 
 
-def windows_acl_preflight(path, role):
+def windows_acl_preflight(path, role, identity):
     """Read-only SID allowlist plus AccessCheck. No token impersonation or ACL edits."""
     import ctypes as c
     from ctypes import wintypes as w
@@ -215,6 +223,8 @@ def windows_acl_preflight(path, role):
             require(lookup(None, owner, account, c.byref(n), domain, c.byref(m), c.byref(usage)))
             service = (domain.value.casefold(), account.value.casefold(), usage.value)
         check_owner(role, owner_sid, current, service)
+        observed_identity = windows_object_identity(path)
+        same_identity(identity, observed_identity)
         # ACL_SIZE_INFORMATION = three DWORDs. Only standard allow/deny ACEs
         # have SID at offset 8. Reject complex/object/conditional ACEs outright.
         info = (D * 3)()
@@ -231,7 +241,8 @@ def windows_acl_preflight(path, role):
             check(16 + 4 * c.c_ubyte.from_address(entry.value + 9).value <= length, 'short SID')
             sid = sid_text(entry.value + 8)
             mask = D.from_address(entry.value + 4).value
-            check_ace(role, current, kind, flags, sid, mask)
+            check_ace(role, current, kind, flags, sid, mask, owner=owner_sid,
+                      expected_identity=identity, observed_identity=observed_identity)
 
         # FILE_GENERIC_READ, WRITE, EXECUTE and FILE_ALL_ACCESS respectively.
         mapping = (D * 4)(0x120089, 0x120116, 0x1200A0, 0x1F01FF)
@@ -244,15 +255,20 @@ def windows_acl_preflight(path, role):
         check_grant(role, allowed.value, granted.value)
 
 
+def windows_object_identity(path):
+    windows_attributes(path)
+    info = os.lstat(path)
+    no_reparse(info.st_file_attributes)
+    check(info.st_ino != 0, 'filesystem cannot identify object')
+    return info.st_dev, info.st_ino
+
+
 def plain_object(path, directory, role='file'):
     if os.name == "nt":
         try:
-            windows_attributes(path)  # lstat alone can follow non-name-surrogate tags.
-            before = os.lstat(path)
-            no_reparse(before.st_file_attributes)
-            identity = (before.st_dev, before.st_ino)
+            identity = windows_object_identity(path)
             role = windows_root_role(path, role, identity)
-            windows_acl_preflight(path, role)
+            windows_acl_preflight(path, role, identity)
             windows_attributes(path)
             info = os.lstat(path)
             no_reparse(info.st_file_attributes)
@@ -1096,6 +1112,42 @@ def acl_self_test():
         example('mock-denied-' + hex(flags), denied, True)
     example('TI-insufficient-grant', lambda: check_grant(root(TI_SID), True, 0x80), True)
     example('TI-grant', lambda: check_grant(root(TI_SID), True, 0x200A0))
+
+    owner_allow = (0, 0, OWNER_RIGHTS_SID, 0x001F01FF)
+
+    def owner_rights(role='workspace', owner=user, observed=obj, entries=(owner_allow,),
+                     grant=True):
+        for entry in entries:
+            check_ace(role, user, *entry, owner=owner, expected_identity=obj,
+                      observed_identity=observed)
+        check_grant(role, grant, ACCESS_MASKS[role] if grant else 0)
+
+    for role in ('workspace', 'file'):
+        example('owner-rights-' + role, lambda: owner_rights(role))
+        example('owner-rights-wrong-owner-' + role, lambda: owner_rights(role, outsider), True)
+    for role in ('ancestor', 'parent', 'system_root'):
+        example('owner-rights-' + role, lambda: owner_rights(role), True)
+    example('owner-rights-missing-owner', lambda: owner_rights(owner=None), True)
+    example('owner-rights-unresolved-sid',
+            lambda: owner_rights(entries=((0, 0, None, owner_allow[3]),)), True)
+    example('owner-rights-name-only',
+            lambda: owner_rights(entries=((0, 0, 'OWNER RIGHTS', owner_allow[3]),)), True)
+    example('owner-rights-with-untrusted-write',
+            lambda: owner_rights(entries=(owner_allow, (0, 0x10, outsider, 2))), True)
+    example('owner-rights-with-complex-ace',
+            lambda: owner_rights(entries=(owner_allow, (5, 0, user, 1))), True)
+    example('owner-rights-identity-changed', lambda: owner_rights(observed=(7, 43)), True)
+    example('owner-rights-identity-unavailable', lambda: owner_rights(observed=None), True)
+    example('owner-rights-unknown-mask',
+            lambda: owner_rights(entries=((0, 0, OWNER_RIGHTS_SID, 0x00200000),)), True)
+    example('owner-rights-unsupported-flags',
+            lambda: owner_rights(entries=((0, 0x80, OWNER_RIGHTS_SID, 2),)), True)
+    for flags in (0, 0x10):
+        entries = ((1, flags, OWNER_RIGHTS_SID, 2), owner_allow)
+        example('owner-rights-denied-' + hex(flags),
+                lambda: owner_rights(entries=entries, grant=False), True)
+        example('owner-rights-granted-' + hex(flags), lambda: owner_rights(entries=entries))
+
     print(json.dumps({'scope': 'simulated policy only', 'windows_acl': 'NOT_TESTED',
                       'V02': 'NOT_TESTED', 'cases': results}, indent=2))
     check(all(r['status'] == 'PASS' for r in results), 'policy example failed')
