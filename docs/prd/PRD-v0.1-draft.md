@@ -148,9 +148,9 @@
 2. 主管初审的「合格」标准：由主管 AI 自己判断，还是先给你一份可编辑的验收清单？
 3. 哪些任务算高风险需要人审批（完全访问任务的默认策略）？
 4. v0.1 界面：先「聊天框 + MCP + CLI」跑通，还是直接做本地网页任务台？
-5. 先接哪个执行 Agent：DeepSeek Harness、Codex CLI，还是 WorkBuddy（后者需先申请 Open API 应用与令牌）？
+5. 先接哪个执行 Agent：DeepSeek Harness、Codex CLI，还是 WorkBuddy（后者需先申请 Open API 应用与令牌）？（已定：v0.1 只接 Codex CLI + DeepSeek Harness，WorkBuddy / Gemini 暂缓，见 §8.2）
 6. 执行结果的形态：文件？代码 diff？文字报告？截图？需要统一成什么信封？
-7. 技术栈（前端/后端/数据库）与仓库结构；是否复用 `docs/lab/` 原型的思路重写。
+7. 技术栈（前端/后端/数据库）与仓库结构；是否复用 `docs/lab/` 原型的思路重写。（已定：Go 后端 + React/TS/Vite 前端 + SQLite + Tauri 壳后加，见 §12）
 
 ## 11. 术语
 
@@ -162,3 +162,22 @@
 | 拍板 | 人对主管初审结论做最终通过 / 不通过 |
 | 返工 | 不通过后带意见重新执行 |
 | 证据 | 任务输入、原始输出、结果、事件流、校验和等可追溯记录 |
+
+## 12. 技术栈与多端路线（2026-12-24 决定）
+
+| 层 | 选型 | 说明 |
+|---|---|---|
+| 后端 | **Go** + 纯 Go SQLite（`modernc.org/sqlite`，免 C 编译） | 单二进制、内存小、毫秒启动，适合本机常驻 daemon；不做 Java / Node 后端 |
+| 本地 API | HTTP + WebSocket，绑定 `127.0.0.1` + 启动 token（将来配对手机需显式授权） | 业务逻辑全在 Go 后端；**壳只做容器/管道** |
+| MCP 入口 | 同一 Go 二进制的 `mcp` 子命令（stdio） | 供 ChatGPT 桌面（主管）调用；与 UI 共用同一任务库 |
+| 前端 | **React + TypeScript + Vite**（**不用 Vue3**） | 响应式任务台；先浏览器访问 |
+| 桌面壳（后加） | Tauri 2（Rust 壳）+ Go sidecar | Rust 只管窗口/托盘/打包/sidecar 生命周期；本机当前缺 Rust、MSVC Build Tools，且 C 盘只剩约 5 GB，装之前要清空间或装 D 盘 |
+| 鸿蒙版（以后） | ArkTS + ArkUI 原生壳（或 Web 组件）走同一 HTTP API | 定位是**拍板端/任务台**（看任务、审批、通过/不通过、通知），**不做执行方**（鸿蒙没有 Codex CLI / DeepSeek Harness，国际 AI 无鸿蒙版） |
+| 鸿蒙无 App 过渡 | 手机浏览器打开 PC 上的响应式网页（同 Wi-Fi） | 不开发鸿蒙 App 也能先“手机拍板” |
+| 鸿蒙智能体（可选） | 小艺开放平台 Agent/Skill（端 A2A / MCP，API 24+ 的 `AgentExtensionAbility`） | 后续探索：在“小艺”里看任务/审批 |
+
+**硬约束**
+
+- 不把业务逻辑写进 Tauri/Rust 或鸿蒙壳；新端只做 API 客户端。
+- **Tauri 不能直接做鸿蒙版**（无 HarmonyOS target）；鸿蒙端是独立壳。
+- v0.1 开工顺序：Go 后端 headless（SQLite 状态机 + `codex-cli` / `deepseek-acp` 适配器 + MCP + CLI）→ 浏览器 React 任务台 → Tauri 壳 → 鸿蒙端。
