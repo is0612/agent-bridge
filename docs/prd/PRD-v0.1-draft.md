@@ -115,6 +115,20 @@
 - 待拿到 `invokable` 令牌后，用 2 个小实验确认：① 发「在项目 X 下…」看它是否落到 X 与结果是否相关；② 发「本次用 GLM 回答」看回复里/记录里是否有模型信息、是否真的换了模型。
 - 工作台的应对：任务书里由主管自动附上项目上下文（路径、项目名、相关文件），把「是否支持指定模型/项目分组」做成执行方的能力声明，不依赖 WorkBuddy 猜。
 
+### 8.2 候选执行方与接入通道（截至 2026-12-24）
+
+> 能改本地文件 ≠ 能被工作台自动派单。桌面 App 的 Agent 能力是**人机界面**里的；工作台要的是**可编程调用**（程序发任务、拿结构化结果、可验收）。
+
+| 候选 | 当前状态 | 接入方式 | 备注 |
+|---|---|---|---|
+| Codex CLI | 已实测（`codex-cli`） | 命令行 `codex exec --json` | 用 ChatGPT 桌面随包 `codex.exe 0.180.0-alpha.5`；CC Switch 可管其供应商 |
+| DeepSeek Harness | 已实测（`deepseek-acp`） | ACP（`dsh.cmd --profile acp`），`session/set_config_option` 可指定模型 | 走 `deepseek-account` 路由 |
+| Gemini 桌面 App（Agent 模式） | 已有：可选「文件夹」读写本地文件、任务模式、共享屏幕；Pro 账号（截图为证） | **无**官方本地 Open API / CLI 可让外部程序发起任务 | 只能人用；若要自动化只能 GUI 电脑操作（慢、脆），不作 v0.1 主路 |
+| Antigravity CLI（`agy`） | 未装/登录卡在网络（`daily-cloudcode-pa.googleapis.com` EOF，代理不稳） | `agy -p "..."` 非交互；安装 `irm https://antigravity.google/cli/install.ps1 \| iex` | 个人 Google 账号免费方案可用；Google 已把个人 Gemini CLI 迁到 `agy`（旧 `gemini` CLI 仅企业/付费 API） |
+| Gemini API key 路线 | 未测 | Gemini API（AI Studio key）+ `gemini-api` CLI 或自写 adapter | 按量付费、最稳，不依赖桌面订阅 |
+
+工作台策略：执行方适配器做成可插拔，每个执行方声明 `supportsHeadless`、`supportsModelSelection`、`supportsComputerControl` 等能力；v0.1 只接可无头调用的（Codex、DeepSeek，Gemini 待 `agy` 或 API key）。
+
 ## 9. 约束与风险
 
 - **完全权限执行器**必须配人工闸门：高风险任务（删除、写工作区、推送 Git、部署、数据库变更等）需明确审批；过程留证据可追溯。
