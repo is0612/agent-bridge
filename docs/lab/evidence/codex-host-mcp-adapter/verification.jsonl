@@ -1,0 +1,7 @@
+{"phase":"host_started","packageVersion":"26.1218.5643.0"}
+{"phase":"mcp_discovered","isolatedHome":true,"protocolVersion":"2025-06-18","tools":["fixed_text"],"capabilities":{"tools":{}},"elapsedMs":661}
+{"phase":"host_tool_response","tool":"fixed_text","requestCount":1,"matched":true,"result":{"content":[{"type":"text","text":"AGENT_ADAPTER_LAB_MCP_STDIO_OK"}],"isError":false},"elapsedMs":682}
+{"phase":"thread_unsubscribed","state":"unsubscribed"}
+{"phase":"host_exit","exitCode":0,"forced":false,"serverCallCount":1,"stderrLines":0,"elapsedMs":3191}
+{"phase":"temporary_config_removed","removed":true}
+{"phase":"verified","adapterExit":0,"hostExit":0,"responseRecordedBeforeExit":true,"requestedCalls":1,"serverCalls":1,"protocolVersion":"2025-06-18","userConfigUnchanged":true,"remainingProbeProcesses":0,"serverTrace":["started","initialize","notifications/initialized","tools/list","tools/call","result_written"],"passed":true}

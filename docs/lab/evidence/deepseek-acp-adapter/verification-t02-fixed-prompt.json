@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "1.0.0",
+  "task": "T02",
+  "evidenceType": "live_local",
+  "recordedAt": "2026-12-23T19:05:00+08:00",
+  "object": "DeepSeek Harness ACP (STDIO JSON-RPC 2.0)",
+  "launcherPath": "D:\\软件\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd",
+  "mode": "fixed-prompt",
+  "modelOption": "[\"deepseek-account\",\"deepseek-flash\"]",
+  "modelRequests": 2,
+  "modelRequestNote": "One diagnostic transcript (diag2) plus one official probe run, both with the same fixed token prompt on the signed-in deepseek-account route. One earlier probe attempt without --model-option failed before any model call.",
+  "nodeVersion": "v22.23.4",
+  "command": "node outputs/deepseek-acp-adapter/acp-lifecycle-probe.mjs --dsh-path \"D:\\软件\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd\" --mode fixed-prompt --model-option '[\"deepseek-account\",\"deepseek-flash\"]' --timeout-ms 90000",
+  "result": {
+    "ok": true,
+    "failure": null,
+    "timedOut": false,
+    "exitCode": 0,
+    "durationMs": 6511,
+    "protocolVersion": 1,
+    "hasSessionId": true,
+    "listedSessionFound": false,
+    "selectedModel": "[\"deepseek-account\",\"deepseek-flash\"]",
+    "promptStopReason": "end_turn",
+    "notificationCount": 3,
+    "updateTypes": { "agent_thought_chunk": 1, "agent_message_chunk": 1, "usage_update": 1 },
+    "invalidJsonlLines": [],
+    "stderrLineCount": 1,
+    "steps": [
+      { "step": "initialize", "ok": true, "elapsedMs": 2675, "protocolVersion": 1 },
+      { "step": "session/new", "ok": true, "elapsedMs": 3066, "hasSessionId": true },
+      { "step": "session/set_config_option", "ok": true, "elapsedMs": 3072, "configId": "model", "applied": true },
+      { "step": "session/list", "ok": true, "elapsedMs": 3277, "sessionCount": 100, "createdSessionFound": false },
+      { "step": "session/prompt", "ok": true, "elapsedMs": 6390, "stopReason": "end_turn", "updateNotificationCount": 3 },
+      { "step": "session/close", "ok": true, "elapsedMs": 6397 }
+    ]
+  },
+  "streamedContent": {
+    "agent_message_chunk_text": "AGENT_ADAPTER_LAB_ACP_T02_OK",
+    "agent_thought_chunk_text": "The user wants exact token only: AGENT_ADAPTER_LAB_ACP_T02_OK",
+    "usage_update": { "used": 6930, "size": 1048576 },
+    "source": "diagnostic transcript in work/deepseek-acp-t02-fixed-prompt-1798024680 (same prompt, same route)"
+  },
+  "sessionLogVerification": {
+    "note": "Checked on 2026-12-23 ~19:30 by decompressing the harness session logs (~/.dsh/sessions/.../session.v4.jsonl.zstd) to confirm the assistant text, not only the probe's notification count.",
+    "probeRunSession": {
+      "sessionId": "efb8be3b-0176-429d-bdaf-825e8399fccc",
+      "cwd": "outputs/deepseek-acp-adapter",
+      "records": 20,
+      "assistantMessage": { "provider": "deepseek-account", "model": "deepseek-flash", "text": "AGENT_ADAPTER_LAB_ACP_T02_OK" }
+    },
+    "diagnosticRunSession": {
+      "sessionId": "b8bcfa67-785d-4eda-83fd-92be19582a41",
+      "cwd": "work/deepseek-acp-t02-fixed-prompt-1798024680",
+      "records": 20,
+      "assistantMessage": { "provider": "deepseek-account", "model": "deepseek-flash", "text": "AGENT_ADAPTER_LAB_ACP_T02_OK" }
+    },
+    "failedAttemptSession": {
+      "sessionId": "73ebb1cd-4292-44ed-952f-0c01c72a08c6",
+      "records": 18,
+      "assistantMessage": null,
+      "note": "Only assistant/attempt, step/end, turn/end; no assistant/message — consistent with the -32603 no-API-key failure before any model output."
+    }
+  },
+  "blockerFinding": {
+    "attempt": "First fixed-prompt run without --model-option",
+    "symptom": "session/prompt returned JSON-RPC error -32603 immediately; probe exit code 1, failure rpc_error, 4821 ms",
+    "errorMessage": "Internal error: turn failed: llm-deepseek: no API key for provider route \"deepseek-official\"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment",
+    "cause": "session/new defaults the model config to [\"deepseek-official\",\"deepseek-v4-flash\"], which needs DEEPSEEK_API_KEY in the launching environment; it is not set for the CLI child process.",
+    "workaround": "session/set_config_option {sessionId, configId:\"model\", value:\"[\\\"deepseek-account\\\",\\\"deepseek-flash\\\"]\"} switches this session to the signed-in desktop account route; no persisted config or account setting was changed."
+  },
+  "notYetVerified": [
+    "session/list visibility of the created session after a prompt: ~/.dsh/sessions holds 360 session directories, session/list returns exactly 100, and the new session (efb8be3b..., 20 records) is not among them; 100-item cap vs. filter rule unconfirmed",
+    "Multi-session isolation and session/resume",
+    "Cancellation (session/cancel) and retry/failure behavior"
+  ]
+}

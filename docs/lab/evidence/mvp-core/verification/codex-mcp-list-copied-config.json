@@ -1,0 +1,22 @@
+{
+  "checkedAt": "2026-12-23T13:25:57.553Z",
+  "note": "codex mcp list --json with an isolated copy of the real config.toml plus the appended [mcp_servers.agent-adapter-lab] block; real config untouched",
+  "servers": [
+    {
+      "name": "agent-adapter-lab",
+      "enabled": true,
+      "type": "stdio",
+      "command": "C:/Users/54628/.workbuddy/binaries/node/versions/22.23.4-6/node.exe",
+      "args": [
+        "C:/Users/54628/Documents/Codex/2026-12-23/agent-adapter-lab-ai-1-deepseek/outputs/mvp-core/mcp-server.mjs"
+      ]
+    },
+    {
+      "name": "node_repl",
+      "enabled": true,
+      "type": "stdio",
+      "command": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1218.5643.0_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_repl.exe",
+      "args": []
+    }
+  ]
+}

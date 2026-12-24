@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "1.0.0",
+  "evidenceType": "live",
+  "recordedAt": "2026-12-23T22:05:30+08:00",
+  "what": "First real desktop-session tool call through the read-only mcp-core MCP server (plan C)",
+  "client": "Codex Desktop 26.1218.42203 (ChatGPT desktop / Codex app), model gpt-6.2-sol",
+  "tool": "platform_get_status",
+  "toolResultReportedByUser": {
+    "checkedAt": "2026-12-23T14:04:54Z",
+    "checkedAtLocal": "2026-12-23T22:04:54+08:00",
+    "adapters": {
+      "deepseek-acp": "launcher present; real run verified per task",
+      "codex-cli": "available",
+      "workbuddy-status": "unknown, missing_token (needs user.localassistant.readable token)"
+    },
+    "outcome": "call succeeded"
+  },
+  "corroborationFromDesktopLogs": {
+    "logDatabase": "C:\\Users\\54628\\.codex\\logs_2.sqlite",
+    "serverStart": "id 1250249 (22:04:43) rmcp::service logged our initialize: instructions 'Read-only mode: only L0 read tools ...'",
+    "turn": "id 1250307-1250389 (22:04:49-22:04:58) model=gpt-6.2-sol, cwd=...\\agent-adapter-lab-platform-get-status, two custom_tool_call/exec items then final message",
+    "toolCatalog": "id 1250360 tool_catalog: available_server_count=1 unavailable_server_count=0 tool_count=4"
+  },
+  "notes": [
+    "No model request was initiated by this lab; the desktop session request was started by the project owner.",
+    "Server stayed read-only: only the four L0 tools were exposed (tool_count=4)."
+  ]
+}

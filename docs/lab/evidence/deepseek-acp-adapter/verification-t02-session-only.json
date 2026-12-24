@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "1.0.0",
+  "task": "T02",
+  "evidenceType": "live_local",
+  "recordedAt": "2026-12-23T19:03:49+08:00",
+  "object": "DeepSeek Harness ACP (STDIO JSON-RPC 2.0)",
+  "launcherPath": "D:\\软件\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd",
+  "launcherNote": "Resolved from running process path; not on PATH. Bundled CLI launcher inside the DeepSeek Harness desktop install (runtime.json desktopVersion 0.2.2-rc.5).",
+  "mode": "session-only",
+  "modelRequests": 0,
+  "nodeVersion": "v22.23.4",
+  "command": "node outputs/deepseek-acp-adapter/acp-lifecycle-probe.mjs --dsh-path \"D:\\软件\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd\" --mode session-only",
+  "runs": [
+    {
+      "run": 1,
+      "ok": true,
+      "failure": null,
+      "timedOut": false,
+      "exitCode": 0,
+      "signal": null,
+      "durationMs": 5067,
+      "protocolVersion": 1,
+      "hasSessionId": true,
+      "listedSessionFound": false,
+      "promptStopReason": null,
+      "notificationCount": 0,
+      "invalidJsonlLines": [],
+      "stderrLineCount": 1,
+      "processError": null,
+      "steps": [
+        { "step": "initialize", "ok": true, "elapsedMs": 3994, "protocolVersion": 1, "sessionCapabilities": { "close": {}, "list": {}, "resume": {} } },
+        { "step": "session/new", "ok": true, "elapsedMs": 4493, "hasSessionId": true },
+        { "step": "session/list", "ok": true, "elapsedMs": 4934, "sessionCount": 100, "createdSessionFound": false },
+        { "step": "session/close", "ok": true, "elapsedMs": 4943 }
+      ]
+    },
+    {
+      "run": 2,
+      "ok": true,
+      "failure": null,
+      "timedOut": false,
+      "exitCode": 0,
+      "signal": null,
+      "durationMs": 3538,
+      "protocolVersion": 1,
+      "hasSessionId": true,
+      "listedSessionFound": false,
+      "promptStopReason": null,
+      "notificationCount": 0,
+      "invalidJsonlLines": [],
+      "stderrLineCount": 1,
+      "processError": null,
+      "steps": [
+        { "step": "initialize", "ok": true, "elapsedMs": 2870, "protocolVersion": 1, "sessionCapabilities": { "close": {}, "list": {}, "resume": {} } },
+        { "step": "session/new", "ok": true, "elapsedMs": 3249, "hasSessionId": true },
+        { "step": "session/list", "ok": true, "elapsedMs": 3452, "sessionCount": 100, "createdSessionFound": false },
+        { "step": "session/close", "ok": true, "elapsedMs": 3455 }
+      ]
+    }
+  ],
+  "observations": [
+    "Real initialize returned protocolVersion 1 and sessionCapabilities {close,list,resume}; both runs exited 0 with no invalid JSONL lines.",
+    "session/new returned a sessionId both times; session/close succeeded and the process exited 0.",
+    "session/list returned exactly 100 sessions in both runs, but the freshly created session was not among them (createdSessionFound=false). The session is written to disk (~/.dsh/sessions/<cwd>/<sessionId>/session.v4.jsonl.zstd, 4 records: session, permission/preset, sandbox/mode, approval/policy); ~/.dsh/sessions holds 360 session directories in total, so a 100-item cap or a filter on sessions without turns is likely but unconfirmed.",
+    "stderrLineCount=1 in both runs; stderr content was not captured by the probe."
+  ],
+  "notYetVerified": [
+    "session/prompt fixed-prompt run (one model request): streaming session/update, final stopReason, and post-prompt session/list visibility",
+    "Multi-session isolation and session/resume",
+    "Real cancellation (session/cancel) and failure/retry behavior"
+  ]
+}

@@ -1,0 +1,9 @@
+{"at":"2026-12-23T13:34:46.524Z","phase":"initialize","isolatedHome":true,"codexHomeMatches":true}
+{"at":"2026-12-23T13:34:46.929Z","phase":"thread_started","ephemeral":true}
+{"at":"2026-12-23T13:34:46.931Z","phase":"mcp_discovered","server":"agent-adapter-lab","readOnly":true,"toolCount":4,"tools":["platform_get_status","project_get_memory","task_get","task_list"],"capabilities":["tools"],"discovered":true,"elapsedMs":1042}
+{"at":"2026-12-23T13:34:46.972Z","phase":"tool_call_platform_get_status","isError":false,"workbuddyStatus":"unknown","workbuddyFailure":"missing_token","executors":{"deepseek-acp":true,"codex-cli":true},"elapsedMs":1083}
+{"at":"2026-12-23T13:34:46.975Z","phase":"tool_call_task_list","isError":false,"count":0}
+{"at":"2026-12-23T13:34:46.977Z","phase":"tool_call_task_create_refused","isError":true,"code":"read_only_mode"}
+{"at":"2026-12-23T13:34:46.978Z","phase":"thread_unsubscribed","status":"unsubscribed"}
+{"at":"2026-12-23T13:34:47.040Z","phase":"host_exit","exitCode":0,"stderrLines":0,"elapsedMs":1151,"strayNotifications":["remoteControl/status/changed","thread/started","mcpServer/startupStatus/updated","mcpServer/startupStatus/updated"]}
+{"at":"2026-12-23T13:34:51.411Z","phase":"cleanup","isolatedRunDirRemoved":true,"kept":false,"cleanupError":"ERROR: [safe-delete] 操作失败: ERROR C:\\Users\\54628\\Documents\\Codex\\2026-12-23\\agent-adapter-lab-ai-1-deepseek\\work\\codex-host-mvp-1256dfd9adcf4e58: Error during a `trash`"}

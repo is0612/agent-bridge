@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "1.0.0",
+  "task": "T03",
+  "evidenceType": "live_local",
+  "recordedAt": "2026-12-23T19:03:49+08:00",
+  "object": "Codex CLI (codex exec --json, read-only, ephemeral)",
+  "codexPath": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1218.5643.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe",
+  "codexVersion": "codex-cli 0.180.0-alpha.5",
+  "command": "node outputs/codex-cli-adapter/codex-adapter.mjs --cwd <work/codex-cancel-1798023789> --timeout-ms 5000 --codex-path <codex.exe 0.180.0-alpha.5> -- \"Write the integers from 1 to 500, one per line, each on its own line, with no other text.\"",
+  "timeoutMs": 5000,
+  "result": {
+    "ok": false,
+    "failure": "timeout",
+    "timedOut": true,
+    "childExitCode": 1,
+    "childSignal": null,
+    "adapterProcessExitCode": 124,
+    "durationMs": 5707,
+    "eventsBeforeKill": ["thread.started", "turn.started"],
+    "finalMessage": null,
+    "invalidJsonlLines": [],
+    "stderrLineCount": 4,
+    "processError": null
+  },
+  "processCleanupCheck": {
+    "before": [
+      { "pid": 13396, "startTime": "2026-12-23T11:09:22", "origin": "ChatGPT desktop, pre-existing" },
+      { "pid": 42244, "startTime": "2026-12-23T17:32:53", "origin": "ChatGPT desktop, pre-existing" }
+    ],
+    "after": [
+      { "pid": 13396, "startTime": "2026-12-23T11:09:22", "origin": "ChatGPT desktop, pre-existing" },
+      { "pid": 42244, "startTime": "2026-12-23T17:32:53", "origin": "ChatGPT desktop, pre-existing" }
+    ],
+    "leftoverTestProcesses": 0
+  },
+  "observations": [
+    "Timeout fired while the turn was in progress (thread.started and turn.started received, no item.completed); the adapter killed the process tree and returned exit code 124 in 5707 ms (5000 ms deadline + ~700 ms shutdown).",
+    "No new codex.exe process remained after the run; only the two pre-existing ChatGPT desktop processes stayed.",
+    "Version compatibility: the standalone Codex CLI installed at C:\\Users\\54628\\AppData\\Local\\OpenAI\\Codex\\bin\\f71a721e0e6193a9\\codex.exe is codex-cli 0.167.0-alpha.3.2 and rejects the adapter's flags (--web-search, --no-read-memories, --no-subagents) with exit code 2 in 386 ms. The test therefore used the 0.180.0-alpha.5 binary bundled with ChatGPT desktop, the same version used in phase 2."
+  ],
+  "notYetVerified": [
+    "Explicit user-initiated cancellation (adapter only implements deadline-based timeout; no cancel API yet)",
+    "Retry / idempotency behavior and failed-turn (turn.failed) exit codes",
+    "Long-running task with tool-call events"
+  ]
+}
