@@ -44,6 +44,88 @@ def record(case_id, action):
 
 # R05. Inspect every path component before following it. The parent must be
 # private and stable: preflight is not a handle-based, race-free sandbox.
+TI_SID = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+SYSTEM_SID = 'S-1-5-18'
+ADMINS_SID = 'S-1-5-32-544'
+ACCESS_MASKS = {'system_root': 0x200A0, 'ancestor': 0x200A0, 'parent': 0x200A4,
+                'workspace': 0x1201FF, 'file': 0x13019F}
+
+
+def same_identity(expected, observed):
+    check(expected and expected == observed, 'filesystem object identity changed')
+
+
+def no_reparse(flags):
+    check(isinstance(flags, int) and 0 <= flags < 0xFFFFFFFF and not flags & 0x400,
+          'unknown attributes or reparse point')
+
+
+def root_role(path, role, identity, system_root, system_identity):
+    if role != 'ancestor' or path != path.parent or path != system_root:
+        return role
+    same_identity(system_identity, identity)
+    return 'system_root'
+
+
+def windows_root_role(path, role, identity):
+    # Derive the OS volume independently of environment variables, drive labels
+    # and user-provided arguments. No exception for mounted folders or aliases.
+    if role != 'ancestor' or path != path.parent:
+        return role
+    import ctypes as c
+    from ctypes import wintypes as w
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    get_directory = kernel.GetSystemWindowsDirectoryW
+    get_directory.argtypes, get_directory.restype = [w.LPWSTR, w.UINT], w.UINT
+    get_volume = kernel.GetVolumePathNameW
+    get_volume.argtypes, get_volume.restype = [w.LPCWSTR, w.LPWSTR, w.DWORD], w.BOOL
+    directory, volume = c.create_unicode_buffer(32768), c.create_unicode_buffer(32768)
+    check(0 < get_directory(directory, len(directory)) < len(directory), 'unknown system directory')
+    check(get_volume(directory.value, volume, len(volume)), 'unknown system volume')
+    root = Path(volume.value)
+    check(root.is_absolute() and root == root.parent and len(root.drive) == 2 and
+          Path(directory.value).anchor.casefold() == root.anchor.casefold(), 'ambiguous OS volume')
+    if path != root:
+        return role
+    check(path.resolve(strict=True) == root and Path(directory.value).resolve(strict=True).anchor.casefold()
+          == root.anchor.casefold(), 'noncanonical OS root')
+    info = os.lstat(root)
+    no_reparse(info.st_file_attributes)
+    check(stat.S_ISDIR(info.st_mode) and info.st_ino and info.st_dev, 'unknown root identity')
+    return root_role(path, role, identity, root, (info.st_dev, info.st_ino))
+
+
+def check_owner(role, owner, current, service=None):
+    check(role in ACCESS_MASKS and current and owner, 'unresolved owner or role')
+    if owner == TI_SID:
+        # LookupAccountSidW returns SidTypeWellKnownGroup (5) for this service SID.
+        check(role == 'system_root' and service == ('nt service', 'trustedinstaller', 5),
+              'unconfirmed system-root service owner')
+    elif role in ('workspace', 'file'):
+        check(owner == current, 'private object owner mismatch')
+    else:
+        check(owner in (current, SYSTEM_SID, ADMINS_SID), 'untrusted object owner')
+
+
+def check_ace(role, current, kind, flags, sid, mask):
+    check(role in ACCESS_MASKS and current and sid and kind in (0, 1) and not flags & ~0x1F,
+          'unsupported ACE or identity')
+    # AccessCheck processes DENY in token/ACL order. Never subtract it by hand
+    # to cancel a suspicious ALLOW. TI is not a trusted ACE principal here.
+    if kind == 1 or sid in (current, SYSTEM_SID, ADMINS_SID):
+        return
+    upper = role in ('ancestor', 'system_root')
+    if upper and flags & 8:  # inherit-only: recheck on the actual descendants
+        return
+    allowed = 0x001200A9 | 0xA0000000 | (0x06 if upper else 0)
+    check(not mask & ~allowed, 'untrusted write/control or unclassified access mask')
+
+
+def check_grant(role, success, granted):
+    requested = ACCESS_MASKS[role]
+    check(success and granted & requested == requested, 'insufficient effective rights')
+
+
 def windows_attributes(path):
     import ctypes
     from ctypes import wintypes
@@ -54,7 +136,7 @@ def windows_attributes(path):
     flags = attributes(str(path))
     if flags == 0xFFFFFFFF:
         raise ctypes.WinError(ctypes.get_last_error())
-    check(not flags & stat.FILE_ATTRIBUTE_REPARSE_POINT, "Windows reparse point forbidden")
+    no_reparse(flags)
     if path == path.parent:
         drive_type = kernel.GetDriveTypeW
         drive_type.argtypes = [wintypes.LPCWSTR]
@@ -115,7 +197,6 @@ def windows_acl_preflight(path, role):
         require(bind(api, 'GetTokenInformation', B, P, D, P, D, PD)(
             token, 1, user, c.sizeof(user), c.byref(size)))
         current = sid_text(c.cast(user, PP)[0])
-        trusted = {current, 'S-1-5-18', 'S-1-5-32-544'}  # user, SYSTEM, local Administrators
         owner, group, acl, sd = P(), P(), P(), P()
         read_sd = bind(api, 'GetNamedSecurityInfoW', D, w.LPCWSTR, D, D, PP, PP, PP, PP, PP)
         error = read_sd(str(path), 1, 7, c.byref(owner), c.byref(group), c.byref(acl), None, c.byref(sd))
@@ -125,8 +206,15 @@ def windows_acl_preflight(path, role):
         check(sd.value and owner.value and group.value and acl.value, 'missing owner/group/DACL')
         check(bind(api, 'IsValidSecurityDescriptor', B, P)(sd) and
               bind(api, 'IsValidAcl', B, P)(acl), 'invalid security descriptor or DACL')
-        check(sid_text(owner) in ({current} if role in ('workspace', 'file') else trusted),
-              'untrusted object owner')
+        owner_sid = sid_text(owner)
+        service = None
+        if role == 'system_root' and owner_sid == TI_SID:
+            lookup = bind(api, 'LookupAccountSidW', B, w.LPCWSTR, P, w.LPWSTR, PD, w.LPWSTR, PD, PD)
+            account, domain = c.create_unicode_buffer(512), c.create_unicode_buffer(512)
+            n, m, usage = D(len(account)), D(len(domain)), D()
+            require(lookup(None, owner, account, c.byref(n), domain, c.byref(m), c.byref(usage)))
+            service = (domain.value.casefold(), account.value.casefold(), usage.value)
+        check_owner(role, owner_sid, current, service)
         # ACL_SIZE_INFORMATION = three DWORDs. Only standard allow/deny ACEs
         # have SID at offset 8. Reject complex/object/conditional ACEs outright.
         info = (D * 3)()
@@ -143,42 +231,38 @@ def windows_acl_preflight(path, role):
             check(16 + 4 * c.c_ubyte.from_address(entry.value + 9).value <= length, 'short SID')
             sid = sid_text(entry.value + 8)
             mask = D.from_address(entry.value + 4).value
-            if kind == 1 or sid in trusted:
-                continue
-            # On upper ancestors, creating unrelated siblings is not a right
-            # to replace an existing component. Always reject DELETE_CHILD,
-            # DELETE, WRITE_DAC/OWNER, attribute writes and unknown bits.
-            if role == 'ancestor' and flags & 8:  # inherit-only, checked again on actual children
-                continue
-            read_execute = 0x001200A9 | 0xA0000000
-            allowed = read_execute | (0x06 if role == 'ancestor' else 0)
-            check(not mask & ~allowed, 'untrusted write/control or unclassified access mask')
+            check_ace(role, current, kind, flags, sid, mask)
 
         # FILE_GENERIC_READ, WRITE, EXECUTE and FILE_ALL_ACCESS respectively.
         mapping = (D * 4)(0x120089, 0x120116, 0x1200A0, 0x1F01FF)
-        requested = {'ancestor': 0x200A0, 'parent': 0x200A4,
-                     'workspace': 0x1201FF, 'file': 0x13019F}[role]
+        requested = ACCESS_MASKS[role]
         privileges = c.create_string_buffer(4096)
         capacity, granted, allowed = D(c.sizeof(privileges)), D(), B()
         access = bind(api, 'AccessCheck', B, P, P, D, P, P, PD, PD, c.POINTER(B))
         require(access(sd, duplicate, requested, mapping, privileges, c.byref(capacity),
                        c.byref(granted), c.byref(allowed)))
-        check(allowed.value and granted.value & requested == requested, 'insufficient effective rights')
+        check_grant(role, allowed.value, granted.value)
 
 
 def plain_object(path, directory, role='file'):
     if os.name == "nt":
-        windows_attributes(path)  # lstat alone can follow non-name-surrogate tags.
         try:
+            windows_attributes(path)  # lstat alone can follow non-name-surrogate tags.
+            before = os.lstat(path)
+            no_reparse(before.st_file_attributes)
+            identity = (before.st_dev, before.st_ino)
+            role = windows_root_role(path, role, identity)
             windows_acl_preflight(path, role)
+            windows_attributes(path)
+            info = os.lstat(path)
+            no_reparse(info.st_file_attributes)
+            same_identity(identity, (info.st_dev, info.st_ino))
         except Exception as exc:
             raise SystemExit(f'BLOCKED: Windows ACL verification failed ({role}): {exc}') from exc
-    elif os.name != "posix":
+    elif os.name == 'posix':
+        info = os.lstat(path)
+    else:
         raise RuntimeError("unsupported path inspection platform")
-    info = os.lstat(path)
-    if os.name == "nt":
-        check(not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
-              "Windows lstat reports a reparse point")
     check(not stat.S_ISLNK(info.st_mode), "symlink forbidden")
     if directory:
         check(stat.S_ISDIR(info.st_mode), "ordinary directory required")
@@ -210,23 +294,64 @@ def new_workspace(path):
         check(path.is_absolute() and path.name and '..' not in path.parts, "fresh absolute path required")
         if os.name == 'nt':
             check(':' not in path.name and path.name == path.name.rstrip(' .'), "invalid leaf")
+            check(not path.is_reserved(), 'reserved Windows name')
         parents = directory_identity(path.parent, creating=True)
+        same_identity(parents, directory_identity(path.parent, creating=True))
         path.mkdir(mode=0o700, parents=False, exist_ok=False)
         identity = directory_identity(path)
-        check(identity[:-1] == parents, "parent changed during creation")
-        return identity
+        same_identity(parents, identity[:-1])
+        return identity, {}  # per-run directory chain and identities of persistent files
     except Exception as exc:
         raise SystemExit(f"BLOCKED: cannot establish a safe new directory: {exc}") from exc
 
 
+@contextmanager
+def boundary_check():
+    try:
+        yield
+    except Exception as exc:
+        raise SystemExit(f'BLOCKED: unsafe or unverifiable experiment path: {exc}') from exc
+
+
+def verify_file(path, identity, stream=None):
+    chain, files = identity
+    same_identity(chain, directory_identity(path.parent))
+    observed = plain_object(path, False)
+    if stream is not None:
+        handle = os.fstat(stream.fileno())
+        same_identity((handle.st_dev, handle.st_ino), observed)
+        check(path not in files, 'unexpected duplicate file creation')
+        files[path] = observed
+    same_identity(files.get(path), observed)
+
+
+def verify_database(path, identity, fresh=False):
+    # SQLite owns the lifetime of these files. Check each visible sidecar at
+    # boundaries, including before re-open. Transient files between checks and
+    # the native SQLite open itself are not pinned by a Python file descriptor.
+    with boundary_check():
+        verify_file(path, identity)
+        for suffix in ('-wal', '-shm', '-journal'):
+            sidecar = path.with_name(path.name + suffix)
+            try:
+                os.lstat(sidecar)
+            except FileNotFoundError:
+                continue
+            check(not fresh, 'unexpected pre-existing SQLite sidecar')
+            plain_object(sidecar, False)
+        same_identity(identity[0], directory_identity(path.parent))
+
+
 def connect(path, identity, create=False):
-    check(directory_identity(path.parent) == identity, "workspace changed")
     if create:
-        with path.open('xb'):
-            pass
-    plain_object(path, False)
+        with boundary_check():
+            same_identity(identity[0], directory_identity(path.parent))
+            with path.open('xb') as empty:
+                verify_file(path, identity, empty)
+    verify_database(path, identity, fresh=create)
     con = sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, isolation_level=None)
     try:
+        verify_database(path, identity)
         con.execute("PRAGMA foreign_keys=ON")
         check(con.execute("PRAGMA foreign_keys").fetchone() == (1,), "foreign keys disabled")
         con.execute("PRAGMA busy_timeout=2000")
@@ -894,6 +1019,7 @@ def backup_case(con, run_dir, identity, plan, source_labels):
     archive = run_dir / 'backup.sqlite'
     with closing(connect(archive, identity, create=True)) as target:
         copy(con, target)
+        verify_database(archive, identity)
     write_one(con, "UPDATE tasks SET priority=priority+1 WHERE id='T_A'")
     check(snapshot(con) != before, 'post-backup marker missing')
     # No mutation probes on the archive. Restore into a second, fresh file.
@@ -901,11 +1027,78 @@ def backup_case(con, run_dir, identity, plan, source_labels):
             connect(run_dir / 'restored.sqlite', identity, create=True)) as restored:
         saved.execute('PRAGMA query_only=ON')
         copy(saved, restored)
+        verify_database(run_dir / 'restored.sqlite', identity)
         labels = repeatable_suite(restored, plan, 'restored')
+        verify_database(run_dir / 'restored.sqlite', identity)
         check(labels == source_labels, 'source/restore coverage differs')
         check(snapshot(restored) == before == snapshot(saved), 'restore changed snapshot')
     return {'snapshot_equal': True, 'post_backup_change_absent': True,
             'restore_dispatch': 'LOCKED_BY_PROCEDURE_NO_DISPATCHER', 'rechecked': labels}
+
+
+def acl_self_test():
+    """Pure policy examples only. No Windows ACL, filesystem or SQLite operations."""
+    from pathlib import PureWindowsPath
+    system = PureWindowsPath('C:/')
+    user, outsider = 'mock-user', 'mock-other'
+    service = ('nt service', 'trustedinstaller', 5)
+    obj = (7, 42)
+    results = []
+
+    def example(name, operation, blocked=False):
+        try:
+            operation()
+        except AssertionError as exc:
+            status, reason = 'BLOCKED', str(exc)
+        else:
+            status, reason = 'CONTINUE', ''
+        expected = 'BLOCKED' if blocked else 'CONTINUE'
+        results.append({'id': name, 'expected': expected, 'observed': status, 'reason': reason,
+                        'status': 'PASS' if status == expected else 'FAIL'})
+
+    def root(owner, account=service, path=system, identity=obj, role='ancestor'):
+        actual = root_role(path, role, identity, system, obj)
+        check_owner(actual, owner, user, account)
+        return actual
+
+    example('TI-system-root', lambda: root(TI_SID))
+    example('SYSTEM-root', lambda: root(SYSTEM_SID))
+    example('Administrators-root', lambda: root(ADMINS_SID))
+    example('TI-other-drive', lambda: root(TI_SID, path=PureWindowsPath('D:/')), True)
+    example('TI-ordinary-ancestor', lambda: root(TI_SID, path=system / 'Users'), True)
+    example('TI-unresolved-service', lambda: root(TI_SID, None), True)
+    example('TI-wrong-domain', lambda: root(TI_SID, ('mock', 'trustedinstaller', 5)), True)
+    example('TI-wrong-SID-type', lambda: root(TI_SID, ('nt service', 'trustedinstaller', 1)), True)
+    example('name-only', lambda: root(outsider), True)
+    example('missing-owner', lambda: root(None), True)
+    example('root-object-changed', lambda: root(TI_SID, identity=(7, 43)), True)
+    example('parent-chain-changed', lambda: same_identity((obj,), ((8, 42),)), True)
+    example('unknown-reparse', lambda: no_reparse(None), True)
+    example('junction', lambda: no_reparse(0x410), True)
+    example('plain-directory', lambda: no_reparse(0x10))
+    for role in ('parent', 'workspace', 'file'):
+        example(role + '-TI', lambda: root(TI_SID, role=role), True)
+        example(role + '-user', lambda: check_owner(role, user, user))
+        example(role + '-outsider', lambda: check_owner(role, outsider, user), True)
+        example(role + '-write', lambda: check_ace(role, user, 0, 0, outsider, 2), True)
+        example(role + '-inherited-write', lambda: check_ace(role, user, 0, 0x13, outsider, 4), True)
+    example('root-ordinary-sibling', lambda: check_ace(root(TI_SID), user, 0, 0, outsider, 4))
+    example('root-inherit-only', lambda: check_ace(root(TI_SID), user, 0, 11, outsider, 0xE0010000))
+    example('root-TI-write-ACE', lambda: check_ace(root(TI_SID), user, 0, 0, TI_SID, 2 ** 30), True)
+    for mask in (0x40, 0x10000, 0x40000, 0x80000, 0x100, 0x10000000):
+        example('root-block-' + hex(mask), lambda: check_ace(root(TI_SID), user, 0, 0, outsider, mask), True)
+    example('complex-ACE', lambda: check_ace(root(TI_SID), user, 5, 0, user, 1), True)
+    example('unknown-ACE-flags', lambda: check_ace('parent', user, 0, 0x80, user, 1), True)
+    for flags in (0, 0x10):
+        def denied():
+            check_ace('workspace', user, 1, flags, user, 2)
+            check_grant('workspace', False, 0)
+        example('mock-denied-' + hex(flags), denied, True)
+    example('TI-insufficient-grant', lambda: check_grant(root(TI_SID), True, 0x80), True)
+    example('TI-grant', lambda: check_grant(root(TI_SID), True, 0x200A0))
+    print(json.dumps({'scope': 'simulated policy only', 'windows_acl': 'NOT_TESTED',
+                      'V02': 'NOT_TESTED', 'cases': results}, indent=2))
+    check(all(r['status'] == 'PASS' for r in results), 'policy example failed')
 
 
 def main():
@@ -923,7 +1116,7 @@ def main():
     identity = new_workspace(run_dir)
     path = run_dir / 'validation.sqlite'
     REPORT['environment'] = {'python': sys.version, 'sqlite': sqlite3.sqlite_version, 'os': sys.platform,
-                             'path_check': 'Win32 attributes + lstat' if os.name == 'nt' else 'POSIX lstat only'}
+                             'path_check': 'Win32 attributes, SID, DACL, AccessCheck, identity' if os.name == 'nt' else 'POSIX lstat only'}
     REPORT['materials'] = {name: hashlib.sha256((BASE / name).read_bytes()).hexdigest()
                            for name in ('schema.sql', 'fixtures.sql', 'cases.json', 'run_validation.py')}
     REPORT['not_automated'] = ['TaskEvent.type: owner-deferred Q07', 'extended manual evidence and history cases',
@@ -936,23 +1129,33 @@ def main():
             REPORT['environment']['compile_options'] = con.execute('PRAGMA compile_options').fetchall()
             for label, filename in [('D01-schema', 'schema.sql'), ('D02-fixtures', 'fixtures.sql')]:
                 record(label, lambda: con.executescript((BASE / filename).read_text(encoding='utf-8')) and None)
+                verify_database(path, identity)
             labels = repeatable_suite(con, plan, 'source')
+            verify_database(path, identity)
             record('T02-commit', lambda: commit_group(path, con, identity))
             record('C01-C02', lambda: concurrency_case(path, con, identity))
             record('C03-claim', lambda: claim_case(path, con, identity))
             record('B01-B02', lambda: backup_case(con, run_dir, identity, plan, labels))
+            verify_database(path, identity)
             REPORT['status'] = 'PARTIAL_PASS'
     except Exception as exc:
         REPORT.update(status='FAIL', fatal=str(exc))
         raise
     finally:
-        check(directory_identity(run_dir) == identity, 'report directory changed')
-        report_path = run_dir / 'report.json'
-        with report_path.open('x', encoding='utf-8') as stream:
-            if os.name == 'nt':
-                plain_object(report_path, False)
-            json.dump(REPORT, stream, ensure_ascii=False, indent=2)
+        # A security stop must not initiate further file creation.
+        if not isinstance(sys.exception(), (SystemExit, KeyboardInterrupt)):
+            with boundary_check():
+                same_identity(identity[0], directory_identity(run_dir))
+                report_path = run_dir / 'report.json'
+                with report_path.open('x', encoding='utf-8') as stream:
+                    verify_file(report_path, identity, stream)
+                    json.dump(REPORT, stream, ensure_ascii=False, indent=2)
+                    stream.flush()
+                    verify_file(report_path, identity)
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--acl-self-test']:
+        acl_self_test()
+    else:
+        main()
