@@ -487,6 +487,28 @@ CREATE TABLE cancel_cases (
 CREATE UNIQUE INDEX one_open_cancel
   ON cancel_cases(project_id, task_id, attempt_id) WHERE status='OPEN';
 
+-- Protect the original binding even during OPEN -> RESOLVED. Evidence and
+-- decision fields still use the existing CHECKs and application authorization.
+CREATE TRIGGER open_cancel_identity_immutable
+BEFORE UPDATE OF id,project_id,task_id,attempt_id,cancel_event,result_event,mode ON cancel_cases
+WHEN OLD.status='OPEN'
+ AND (NEW.id IS NOT OLD.id OR NEW.project_id IS NOT OLD.project_id
+      OR NEW.task_id IS NOT OLD.task_id OR NEW.attempt_id IS NOT OLD.attempt_id
+      OR NEW.cancel_event IS NOT OLD.cancel_event OR NEW.result_event IS NOT OLD.result_event
+      OR NEW.mode IS NOT OLD.mode)
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case identity is immutable'); END;
+
+CREATE TRIGGER open_cancel_no_delete BEFORE DELETE ON cancel_cases
+WHEN OLD.status='OPEN'
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case cannot be deleted'); END;
+
+-- REPLACE may implicitly delete a row without firing a delete trigger.
+CREATE TRIGGER cancel_cases_no_replacement BEFORE INSERT ON cancel_cases
+WHEN EXISTS (SELECT 1 FROM cancel_cases c WHERE c.id=NEW.id OR
+  (c.project_id=NEW.project_id AND c.task_id=NEW.task_id AND c.attempt_id=NEW.attempt_id
+   AND (c.result_event=NEW.result_event OR (c.status='OPEN' AND NEW.status='OPEN'))))
+BEGIN SELECT RAISE(ABORT, 'cancel case replacement forbidden'); END;
+
 CREATE TABLE case_artifacts (
   project_id TEXT NOT NULL,
   task_id TEXT NOT NULL,
@@ -687,6 +709,32 @@ BEFORE INSERT ON review_references
 WHEN EXISTS (SELECT 1 FROM cancel_cases c
              WHERE c.project_id=NEW.project_id AND c.task_id=NEW.task_id AND c.status='OPEN')
 BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks review reference'); END;
+
+CREATE TRIGGER open_cancel_blocks_review_artifact_update
+BEFORE UPDATE ON review_artifacts
+WHEN EXISTS (SELECT 1 FROM cancel_cases c
+             WHERE c.status='OPEN' AND ((c.project_id=OLD.project_id AND c.task_id=OLD.task_id)
+                                    OR (c.project_id=NEW.project_id AND c.task_id=NEW.task_id)))
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks review artifact update'); END;
+
+CREATE TRIGGER open_cancel_blocks_review_artifact_delete
+BEFORE DELETE ON review_artifacts
+WHEN EXISTS (SELECT 1 FROM cancel_cases c
+             WHERE c.project_id=OLD.project_id AND c.task_id=OLD.task_id AND c.status='OPEN')
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks review artifact delete'); END;
+
+CREATE TRIGGER open_cancel_blocks_review_reference_update
+BEFORE UPDATE ON review_references
+WHEN EXISTS (SELECT 1 FROM cancel_cases c
+             WHERE c.status='OPEN' AND ((c.project_id=OLD.project_id AND c.task_id=OLD.task_id)
+                                    OR (c.project_id=NEW.project_id AND c.task_id=NEW.task_id)))
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks review reference update'); END;
+
+CREATE TRIGGER open_cancel_blocks_review_reference_delete
+BEFORE DELETE ON review_references
+WHEN EXISTS (SELECT 1 FROM cancel_cases c
+             WHERE c.project_id=OLD.project_id AND c.task_id=OLD.task_id AND c.status='OPEN')
+BEGIN SELECT RAISE(ABORT, 'OPEN cancel case blocks review reference delete'); END;
 
 -- The following semantics are intentionally left to separate tests:
 -- * owner authorization and review-context freshness

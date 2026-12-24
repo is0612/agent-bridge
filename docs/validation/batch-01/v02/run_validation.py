@@ -63,9 +63,116 @@ def windows_attributes(path):
     return flags
 
 
-def plain_object(path, directory):
+def windows_acl_preflight(path, role):
+    """Read-only SID allowlist plus AccessCheck. No token impersonation or ACL edits."""
+    import ctypes as c
+    from ctypes import wintypes as w
+    from contextlib import ExitStack
+    api = c.WinDLL('advapi32', use_last_error=True)
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    P, D, B = c.c_void_p, w.DWORD, w.BOOL
+    PP, PD = c.POINTER(P), c.POINTER(D)
+
+    def bind(lib, name, result, *args):
+        fn = getattr(lib, name)
+        fn.argtypes, fn.restype = args, result
+        return fn
+
+    def require(ok):
+        if not ok:
+            raise c.WinError(c.get_last_error())
+
+    free = bind(kernel, 'LocalFree', P, P)
+    close = bind(kernel, 'CloseHandle', B, P)
+    convert = bind(api, 'ConvertSidToStringSidW', B, P, PP)
+    valid_sid = bind(api, 'IsValidSid', B, P)
+
+    def sid_text(ptr):
+        check(ptr and valid_sid(ptr), 'invalid SID')
+        string = P()
+        require(convert(ptr, c.byref(string)))
+        try:
+            check(string.value, 'missing SID string')
+            return c.wstring_at(string.value)
+        finally:
+            free(string)
+
+    with ExitStack() as cleanup:
+        thread = bind(kernel, 'GetCurrentThread', P)()
+        token = P()
+        if bind(api, 'OpenThreadToken', B, P, D, B, PP)(thread, 8, True, c.byref(token)):
+            close(token)
+            raise RuntimeError('impersonating thread not supported')
+        check(c.get_last_error() == 1008, 'cannot establish effective token')  # ERROR_NO_TOKEN
+        process = bind(kernel, 'GetCurrentProcess', P)()
+        require(bind(api, 'OpenProcessToken', B, P, D, PP)(process, 0xA, c.byref(token)))
+        cleanup.callback(close, token)
+        duplicate = P()
+        require(bind(api, 'DuplicateToken', B, P, D, PP)(token, 2, c.byref(duplicate)))
+        cleanup.callback(close, duplicate)
+        user = c.create_string_buffer(1024)
+        size = D()
+        require(bind(api, 'GetTokenInformation', B, P, D, P, D, PD)(
+            token, 1, user, c.sizeof(user), c.byref(size)))
+        current = sid_text(c.cast(user, PP)[0])
+        trusted = {current, 'S-1-5-18', 'S-1-5-32-544'}  # user, SYSTEM, local Administrators
+        owner, group, acl, sd = P(), P(), P(), P()
+        read_sd = bind(api, 'GetNamedSecurityInfoW', D, w.LPCWSTR, D, D, PP, PP, PP, PP, PP)
+        error = read_sd(str(path), 1, 7, c.byref(owner), c.byref(group), c.byref(acl), None, c.byref(sd))
+        if error:
+            raise c.WinError(error)
+        cleanup.callback(free, sd)
+        check(sd.value and owner.value and group.value and acl.value, 'missing owner/group/DACL')
+        check(bind(api, 'IsValidSecurityDescriptor', B, P)(sd) and
+              bind(api, 'IsValidAcl', B, P)(acl), 'invalid security descriptor or DACL')
+        check(sid_text(owner) in ({current} if role in ('workspace', 'file') else trusted),
+              'untrusted object owner')
+        # ACL_SIZE_INFORMATION = three DWORDs. Only standard allow/deny ACEs
+        # have SID at offset 8. Reject complex/object/conditional ACEs outright.
+        info = (D * 3)()
+        require(bind(api, 'GetAclInformation', B, P, P, D, D)(acl, info, c.sizeof(info), 2))
+        check(info[0] > 0, 'empty DACL')
+        get_ace = bind(api, 'GetAce', B, P, D, PP)
+        for index in range(info[0]):
+            entry = P()
+            require(get_ace(acl, index, c.byref(entry)))
+            check(entry.value, 'missing ACE')
+            kind, flags = c.string_at(entry, 2)
+            length = c.c_ushort.from_address(entry.value + 2).value
+            check(kind in (0, 1) and not flags & ~0x1F and length >= 16, 'unsupported ACE')
+            check(16 + 4 * c.c_ubyte.from_address(entry.value + 9).value <= length, 'short SID')
+            sid = sid_text(entry.value + 8)
+            mask = D.from_address(entry.value + 4).value
+            if kind == 1 or sid in trusted:
+                continue
+            # On upper ancestors, creating unrelated siblings is not a right
+            # to replace an existing component. Always reject DELETE_CHILD,
+            # DELETE, WRITE_DAC/OWNER, attribute writes and unknown bits.
+            if role == 'ancestor' and flags & 8:  # inherit-only, checked again on actual children
+                continue
+            read_execute = 0x001200A9 | 0xA0000000
+            allowed = read_execute | (0x06 if role == 'ancestor' else 0)
+            check(not mask & ~allowed, 'untrusted write/control or unclassified access mask')
+
+        # FILE_GENERIC_READ, WRITE, EXECUTE and FILE_ALL_ACCESS respectively.
+        mapping = (D * 4)(0x120089, 0x120116, 0x1200A0, 0x1F01FF)
+        requested = {'ancestor': 0x200A0, 'parent': 0x200A4,
+                     'workspace': 0x1201FF, 'file': 0x13019F}[role]
+        privileges = c.create_string_buffer(4096)
+        capacity, granted, allowed = D(c.sizeof(privileges)), D(), B()
+        access = bind(api, 'AccessCheck', B, P, P, D, P, P, PD, PD, c.POINTER(B))
+        require(access(sd, duplicate, requested, mapping, privileges, c.byref(capacity),
+                       c.byref(granted), c.byref(allowed)))
+        check(allowed.value and granted.value & requested == requested, 'insufficient effective rights')
+
+
+def plain_object(path, directory, role='file'):
     if os.name == "nt":
         windows_attributes(path)  # lstat alone can follow non-name-surrogate tags.
+        try:
+            windows_acl_preflight(path, role)
+        except Exception as exc:
+            raise SystemExit(f'BLOCKED: Windows ACL verification failed ({role}): {exc}') from exc
     elif os.name != "posix":
         raise RuntimeError("unsupported path inspection platform")
     info = os.lstat(path)
@@ -81,7 +188,7 @@ def plain_object(path, directory):
     return info.st_dev, info.st_ino
 
 
-def directory_identity(path):
+def directory_identity(path, creating=False):
     check(path.is_absolute() and '..' not in path.parts, "absolute path without parent traversal required")
     if os.name == 'nt':
         check(len(path.drive) == 2 and path.drive[1] == ':', "device and UNC paths forbidden")
@@ -90,7 +197,9 @@ def directory_identity(path):
     repo = BASE.parents[3].stat()
     chain = []
     for part in (*reversed(path.parents), path):
-        identity = plain_object(part, True)
+        parent = path if creating else path.parent
+        role = 'parent' if part == parent else ('workspace' if part == path else 'ancestor')
+        identity = plain_object(part, True, role)
         check(identity != (repo.st_dev, repo.st_ino), "workspace must be outside this repository")
         chain.append(identity)
     return tuple(chain)
@@ -101,7 +210,7 @@ def new_workspace(path):
         check(path.is_absolute() and path.name and '..' not in path.parts, "fresh absolute path required")
         if os.name == 'nt':
             check(':' not in path.name and path.name == path.name.rstrip(' .'), "invalid leaf")
-        parents = directory_identity(path.parent)
+        parents = directory_identity(path.parent, creating=True)
         path.mkdir(mode=0o700, parents=False, exist_ok=False)
         identity = directory_identity(path)
         check(identity[:-1] == parents, "parent changed during creation")
@@ -241,6 +350,29 @@ def open_case_guards(con, states):
 
     with probe(con):
         clone_insert(con, 'reviews', reference, {'id': 'R_PRIOR', 'source_key': 'prior'})
+        clone_insert(con, 'reviews', {'id': 'R_B'}, {'id': 'R_PRIOR_B', 'source_key': 'prior-B'})
+        write_one(con, "INSERT INTO review_references VALUES('P_A','T_A','A_A','R_PRIOR','R_A')")
+        write_one(con, "INSERT INTO review_references VALUES('P_B','T_B','A_B','R_PRIOR_B','R_B')")
+        # All mutations must work on the same fixtures before the OPEN guard.
+        link_changes = {
+            'artifact update': ("UPDATE review_artifacts SET criterion_id='changed' WHERE review_id='R_A'", 'review artifact update'),
+            'artifact delete': ("DELETE FROM review_artifacts WHERE review_id='R_A'", 'review artifact delete'),
+            'reference update': ("UPDATE review_references SET review_id='R_A',source_review_id='R_PRIOR' WHERE review_id='R_PRIOR'", 'review reference update'),
+            'reference delete': ("DELETE FROM review_references WHERE review_id='R_PRIOR'", 'review reference delete'),
+            'artifact inbound': ("UPDATE review_artifacts SET project_id='P_A',task_id='T_A',attempt_id='A_A',"
+                                 "review_id='R_PRIOR',artifact_id='AR_A' WHERE review_id='R_B'", 'review artifact update'),
+            'reference inbound': ("UPDATE review_references SET project_id='P_A',task_id='T_A',attempt_id='A_A',"
+                                  "review_id='R_A',source_review_id='R_PRIOR' WHERE review_id='R_PRIOR_B'", 'review reference update'),
+            'artifact outbound': ("UPDATE review_artifacts SET project_id='P_B',task_id='T_B',attempt_id='A_B',"
+                                  "review_id='R_PRIOR_B',artifact_id='AR_B' WHERE review_id='R_A'", 'review artifact update'),
+            'reference outbound': ("UPDATE review_references SET project_id='P_B',task_id='T_B',attempt_id='A_B',"
+                                   "review_id='R_B',source_review_id='R_PRIOR_B' WHERE review_id='R_PRIOR'", 'review reference update')}
+        for sql, _ in link_changes.values():
+            with probe(con):
+                write_one(con, sql)
+                healthy(con)
+        clone_insert(con, 'task_events', {'id': 'EV_B'},
+                     {'id': 'EV_B_SECOND', 'seq': 2, 'source_key': 'second-B'})
         transition('EV_CANCEL', 'DISPATCHING', 'CANCELLING')
         transition('EV_RESULT', 'CANCELLING', 'VERIFYING')
         write_one(con, "UPDATE task_attempts SET phase='VERIFYING',cancel_requested_ms=1700000001500 "
@@ -249,6 +381,24 @@ def open_case_guards(con, states):
                     "mode,status,evidence_hash,version,created_ms,updated_ms) VALUES "
                     "('CC_A','P_A','T_A','A_A','EV_CANCEL','EV_RESULT','ACTIVE','OPEN','h1',1,"
                     "1700000001600,1700000001600)")
+        identity_values = {
+            'id': 'CC_OTHER', 'project_id': 'P_B', 'task_id': 'T_B', 'attempt_id': 'A_B',
+            'cancel_event': 'EV_B', 'result_event': 'EV_B', 'mode': 'LATE_OTHER'}
+        for field, value in identity_values.items():
+            with probe(con):
+                checks['identity-' + field] = rejected(lambda: write_one(con,
+                    'UPDATE cancel_cases SET ' + ident(field) + "=? WHERE id='CC_A'", (value,)),
+                    1811, 'OPEN cancel case identity is immutable')
+        with probe(con):
+            checks['whole binding'] = rejected(lambda: write_one(con,
+                "UPDATE cancel_cases SET project_id='P_B',task_id='T_B',attempt_id='A_B',"
+                "cancel_event='EV_B',result_event='EV_B_SECOND' WHERE id='CC_A'"),
+                1811, 'OPEN cancel case identity is immutable')
+        checks['case delete'] = rejected(lambda: write_one(con, "DELETE FROM cancel_cases WHERE id='CC_A'"),
+                                         1811, 'OPEN cancel case cannot be deleted')
+        checks['replace'] = rejected(lambda: con.execute(
+            "INSERT OR REPLACE INTO cancel_cases SELECT * FROM cancel_cases WHERE id='CC_A'"),
+            1811, 'cancel case replacement forbidden')
         blocked = set(states) - {'VERIFYING', 'UNKNOWN_DELIVERY'}
         check(len(blocked) == 14, 'incomplete status matrix')
         for origin, target in [('VERIFYING', 'UNKNOWN_DELIVERY'), ('UNKNOWN_DELIVERY', 'VERIFYING')]:
@@ -277,6 +427,8 @@ def open_case_guards(con, states):
         deny('reference link', lambda: con.execute("INSERT INTO review_references(project_id,task_id,"
              "attempt_id,review_id,source_review_id) VALUES('P_A','T_A','A_A','R_A','R_PRIOR')"),
              'review reference')
+        for label, (sql, guard) in link_changes.items():
+            deny(label, lambda: write_one(con, sql), guard)
         # Same-state evidence, followed by resolution in the same outer transaction.
         transition('EV_EVIDENCE', 'VERIFYING', 'VERIFYING')
         clone_insert(con, 'artifacts', {'id': 'AR_A'}, {'id': 'AR_OPEN', 'object_key': 'fixture/open',
@@ -287,6 +439,13 @@ def open_case_guards(con, states):
                   "WHERE id='CC_A' AND status='OPEN' AND version=1")
         check(fixture(con, 'case_artifacts', {'case_id': 'CC_A'})['artifact_id'] == 'AR_OPEN', 'evidence lost')
         transition('EV_DECISION', 'VERIFYING', 'VERIFYING')
+        with probe(con):
+            checks['rebind on resolution'] = rejected(lambda: write_one(con,
+                "UPDATE cancel_cases SET id='CC_MOVE',status='RESOLVED',verdict='SEND_TO_REVIEW',"
+                "owner_ref='principal-owner-A',reason='fixture',decided_ms=1700000002000,"
+                "decision_event='EV_DECISION',version=3 WHERE id='CC_A'"),
+                1811, 'OPEN cancel case identity is immutable')
+        # Structural control only: this synthetic row is not authorization.
         write_one(con, "UPDATE cancel_cases SET status='RESOLVED',verdict='SEND_TO_REVIEW',"
                   "owner_ref='principal-owner-A',reason='fixture',decided_ms=1700000002000,"
                   "decision_event='EV_DECISION',version=3,updated_ms=1700000002000 "
@@ -299,13 +458,110 @@ def open_case_guards(con, states):
         new_review('INDEPENDENT', 'RC_NEW')
         clone_insert(con, 'review_artifacts', {'review_id': 'R_A', 'artifact_id': 'AR_A'},
                      {'review_id': 'R_NEW'})
+        write_one(con, "INSERT INTO review_references VALUES('P_A','T_A','A_A','R_NEW','R_A')")
+        check(fixture(con, 'review_references', {'review_id': 'R_PRIOR'})['source_review_id'] == 'R_A',
+              'historical review reference changed')
+        check(fixture(con, 'review_artifacts', {'review_id': 'R_A'})['artifact_id'] == 'AR_A',
+              'historical artifact link changed')
         check(fixture(con, 'reviews', {'id': 'R_NEW'})['context_ref'] == 'RC_NEW', 'fresh review missing')
         check(fixture(con, 'tasks', task)['state'] == 'REVIEWING', 'not an automatic acceptance')
         checks['immutable decision'] = rejected(lambda: con.execute(
             "UPDATE cancel_cases SET status='OPEN' WHERE id='CC_A'"), 1811, 'resolved cancel cases are immutable')
+        checks['resolved delete'] = rejected(lambda: con.execute(
+            "DELETE FROM cancel_cases WHERE id='CC_A'"), 1811, 'resolved cancel cases are immutable')
         healthy(con)
     return {'denials': checks, 'both_directions': True, 'evidence_append': True,
             'after_resolution': 'REVIEWING', 'snapshot_unchanged': True}
+
+
+def late_case_scenarios(con):
+    """R01-C. Late results are evidence-only and never reopen or dispatch."""
+    results = []
+    with probe(con):
+        for prefix, source_task, mode, closed_outcome, verdict, state in (
+            ('LC', 'T_A', 'LATE_CANCELLED', 'CANCELLED', 'KEEP_CANCEL', 'CANCELLED'),
+            ('LO', 'T_B', 'LATE_OTHER', 'FAILED', 'ACK_LATE', 'FAILED')):
+            task_id, session_id, attempt_id = f'T_{prefix}', f'S_{prefix}', f'A_{prefix}'
+            cancel_event, result_event = f'EV_{prefix}_C', f'EV_{prefix}_R'
+            clone_insert(con, 'tasks', {'id': source_task},
+                         {'id': task_id, 'business_key': f'late/{prefix}', 'state': state,
+                          'version': 9, 'event_seq': 0, 'next_no': 2})
+            clone_insert(con, 'agent_sessions', {'id': 'S_A' if prefix == 'LC' else 'S_B'},
+                         {'id': session_id, 'task_id': task_id, 'external_ref': f'late-{prefix}',
+                          'state': 'CLOSED', 'closed_ms': 1700000010000})
+            clone_insert(con, 'task_attempts', {'id': 'A_A' if prefix == 'LC' else 'A_B'},
+                         {'id': attempt_id, 'task_id': task_id, 'session_id': session_id, 'no': 1,
+                          'dispatch_key': f'late-{prefix}', 'phase': 'CLOSED',
+                          'outcome': closed_outcome, 'closed_ms': 1700000010000})
+            project = 'P_A' if prefix == 'LC' else 'P_B'
+            def event(key, seq, old, new):
+                clone_insert(con, 'task_events', {'id': 'EV_A' if prefix == 'LC' else 'EV_B'},
+                             {'id': key, 'task_id': task_id, 'attempt_id': attempt_id,
+                              'seq': seq, 'source_key': key, 'before_state': old,
+                              'after_state': new, 'task_version': 8 if seq == 1 else 9})
+                write_one(con, 'UPDATE tasks SET event_seq=? WHERE id=?', (seq, task_id))
+            event(cancel_event, 1, 'RUNNING', 'CANCELLING')
+            event('STOP_' + prefix, 2, 'CANCELLING', state)
+            write_one(con, 'INSERT INTO task_attempt_links VALUES(?,?,?)', (project, task_id, attempt_id))
+            original = snapshot(con)
+            old_task = fixture(con, 'tasks', {'id': task_id})
+            event(result_event, 3, state, state)
+            insert(con, 'cancel_cases', {
+                'id': f'CC_{prefix}', 'project_id': 'P_A' if prefix == 'LC' else 'P_B',
+                'task_id': task_id, 'attempt_id': attempt_id, 'cancel_event': cancel_event,
+                'result_event': result_event, 'mode': mode, 'status': 'OPEN',
+                'evidence_hash': f'late-{prefix}-before', 'version': 1,
+                'created_ms': 1700000010100, 'updated_ms': 1700000010100})
+            clone_insert(con, 'artifacts', {'id': 'AR_A' if prefix == 'LC' else 'AR_B'},
+                         {'id': f'AR_{prefix}', 'task_id': task_id, 'attempt_id': attempt_id,
+                          'object_key': f'late/{prefix}', 'source_key': f'late/{prefix}'})
+            insert(con, 'case_artifacts', {'project_id': 'P_A' if prefix == 'LC' else 'P_B',
+                   'task_id': task_id, 'attempt_id': attempt_id, 'case_id': f'CC_{prefix}',
+                   'artifact_id': f'AR_{prefix}'})
+            case_id = 'CC_' + prefix
+            write_one(con, "UPDATE cancel_cases SET evidence_hash='late-expanded',version=2,"
+                      "updated_ms=1700000010150 WHERE id=? AND version=1 AND status='OPEN'", (case_id,))
+            errors = {}
+            for target in ('QUEUED','DISPATCHING','RUNNING','VERIFYING','REWORK','DELIVERED',
+                           'REVIEWING','PENDING_ACCEPTANCE','ACCEPTED'):
+                errors[target] = rejected(lambda: write_one(con, 'UPDATE tasks SET state=? WHERE id=?',
+                                           (target, task_id)), 1811, 'OPEN cancel case blocks task transition')
+            errors['retry'] = rejected(lambda: clone_insert(con, 'task_attempts', {'id': attempt_id},
+                {'id': 'NEXT', 'no': 2, 'dispatch_key': 'next', 'session_id': None, 'phase': 'PREPARED',
+                 'closed_ms': None, 'outcome': None}), 1811, 'OPEN cancel case blocks new attempt')
+            for action, sql in [('update', 'UPDATE task_attempts SET manifest_hash=\'different\' WHERE id=?'),
+                                ('delete', 'DELETE FROM task_attempts WHERE id=?')]:
+                errors[action] = rejected(lambda: write_one(con, sql, (attempt_id,)), 1811,
+                                          'closed attempts are immutable')
+            # Only invalid mode/verdict combinations are attempted. Never grant
+            # an owner decision. The allowed outcome requires a separate business test.
+            for wrong in sorted({'KEEP_CANCEL', 'ACK_LATE', 'SEND_TO_REVIEW', 'INVALID'} - {verdict}):
+                with probe(con):
+                    event('BAD_' + prefix, 4, state, state)
+                    errors[wrong] = rejected(lambda: write_one(con,
+                        "UPDATE cancel_cases SET status='RESOLVED',verdict=?,owner_ref=?,reason='invalid probe',"
+                        "decided_ms=1700000010200,decision_event=?,version=3 WHERE id=? AND status='OPEN'",
+                        (wrong, 'principal-owner-' + project[-1], 'BAD_' + prefix, case_id)), 275)
+                    check('LATE_OTHER' in errors[wrong]['message'], 'wrong verdict constraint')
+            current = snapshot(con)
+            for table in original.keys() - {'tasks','task_events','sqlite_sequence','cancel_cases',
+                                             'artifacts','case_artifacts'}:
+                check(original[table] == current[table], 'late result modified ' + table)
+            for table in ('task_events','cancel_cases','artifacts','case_artifacts'):
+                check(len(current[table]) == len(original[table]) + 1 and
+                      all(r in current[table] for r in original[table]), 'not append-only: ' + table)
+            check(fixture(con, 'tasks', {'id': task_id}) == old_task | {'event_seq': 3},
+                  'late result changed the task beyond its event cursor')
+            case = fixture(con, 'cancel_cases', {'id': case_id})
+            check((case['mode'], case['status'], case['version'], case['evidence_hash']) ==
+                  (mode, 'OPEN', 2, 'late-expanded'), 'case binding, resolution or version drift')
+            check(fixture(con, 'case_artifacts', {'case_id': case_id})['artifact_id'] == f'AR_{prefix}',
+                  'late artifact not attached to the original case')
+            healthy(con)
+            results.append({'mode': mode, 'initial_state': state, 'final_state': state, 'denials': errors,
+                            'only_permitted_verdict': verdict, 'owner_authorization': 'NOT_RUN',
+                            'case_status': 'OPEN', 'closed_attempt_unchanged': True})
+    return results
 
 
 # R02. Value domain probes only. Go, not a column CHECK, decides legal edges.
@@ -498,6 +754,7 @@ def repeatable_suite(con, plan, scope):
         run('H01-' + op, lambda: immutable_handoff(con, op))
     run('T01-rollback', lambda: rollback_case(con))
     run('R01-open', lambda: open_case_guards(con, plan['enumerations']['task_states']))
+    run('R01-late-cases', lambda: late_case_scenarios(con))
     run('R02-enums', lambda: enumeration_cases(con, plan['enumerations']))
     for spec in plan['unique_constraints']:
         run('U01-' + spec['name'], lambda: unique_case(con, spec))
@@ -670,6 +927,7 @@ def main():
     REPORT['materials'] = {name: hashlib.sha256((BASE / name).read_bytes()).hexdigest()
                            for name in ('schema.sql', 'fixtures.sql', 'cases.json', 'run_validation.py')}
     REPORT['not_automated'] = ['TaskEvent.type: owner-deferred Q07', 'extended manual evidence and history cases',
+                               'NOT_RUN: owner-authorized late-case adjudication and external effects',
                                'physical crash', 'Go driver', 'OS isolation', 'artifact file backup']
     try:
         with closing(connect(path, identity, create=True)) as con:
@@ -689,7 +947,10 @@ def main():
         raise
     finally:
         check(directory_identity(run_dir) == identity, 'report directory changed')
-        with (run_dir / 'report.json').open('x', encoding='utf-8') as stream:
+        report_path = run_dir / 'report.json'
+        with report_path.open('x', encoding='utf-8') as stream:
+            if os.name == 'nt':
+                plain_object(report_path, False)
             json.dump(REPORT, stream, ensure_ascii=False, indent=2)
 
 
