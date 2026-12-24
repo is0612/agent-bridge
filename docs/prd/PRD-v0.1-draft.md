@@ -29,6 +29,13 @@
 - **关系：互补，非竞争**。例如要让 Codex 用 GLM，可以靠 CC Switch 切到 GLM 的供应商配置（凭据/模型），工作台则只负责把任务派给 Codex 并验收；工作台也可以借鉴它的「聚合模型列表」思路，做成「可用执行方/模型目录」。
 - **结论**：若我们只做「多平台配置切换 / 多模型聚合」会正面撞 CC Switch，没必要也没戏；护城河必须是**任务级闭环与跨软件交接**（AI 主管派单 + 状态/证据 + 初审 + 人拍板），并且别重造 CC Switch 已做好的供应商/密钥基建。
 
+### 2.1.1 能不能「连 CC Switch」/「用 WorkBuddy 积分让 Codex 跑」？
+
+- **不能靠 CC Switch 把 Codex 的账记到 WorkBuddy 积分上**。CC Switch 的机制是：把 Codex / Claude Code 的模型请求转给它配置的**模型 API 端点**（OpenAI Chat/Responses、Anthropic Messages、Gemini 等，凭 URL + API Key，按该供应商计费）；它不生产 token。WorkBuddy 积分是 WorkBuddy 自己产品（桌面本地助理、云端任务）调用模型的计费单位，文档中没有对外暴露「OpenAI/Anthropic 兼容、按 WorkBuddy 积分结算」的模型端点。CC Switch 里 WorkBuddy 只是「共存」管理的**被管理工具**（管理它自己的模型/供应商配置，例如 WorkBuddy 自定义模型接第三方 Key，费用付给第三方），不是 CC Switch 的供应商。
+- **想「用 WorkBuddy 积分干活」的正路**：把任务派给 WorkBuddy 当执行方（Open API `localassistant/message` 或云端任务 `/tasks`），消耗的是 WorkBuddy 积分；不是让 Codex 借 WorkBuddy 的积分。这正是工作台任务级路由存在的意义：同一件事，分给 WorkBuddy（花积分）还是 Codex（用其订阅/API），由人/主管选。
+- **工作台能「连」CC Switch 吗**：官方文档没有 CLI / HTTP 管理 API，CC Switch 只有 GUI、本地路由代理（`127.0.0.1:15721`，只面向被接管应用的模型流量）和本地 SQLite（`~/.cc-switch/`）；工作台**不程序化驱动**它。可做的是「共处」：CC Switch 负责把执行器的模型接入配好（如给 Codex 配 GLM 的 Key/路由），工作台负责派单与验收，二者靠执行器自身配置衔接；CC Switch 的「MCP 同步」也可顺带把本工作台的 MCP 配置分发到各 CLI，但不是核心依赖。
+- 想做「按任务指定模型」：优先用执行器自身支持的字段（DeepSeek ACP `session/set_config_option` 已实测；Codex `-m`/provider 配置）；WorkBuddy 走 Open API 时没有模型参数，只能写进文本，未验证。
+
 ## 3. 目标用户（v0.1）
 
 - 第一版只服务项目所有者本人；
